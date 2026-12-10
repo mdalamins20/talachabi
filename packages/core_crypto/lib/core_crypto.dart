@@ -8,3 +8,4 @@ export 'src/kdf_params.dart';
 export 'src/memory_utils.dart';
 export 'src/password_generator.dart';
 export 'src/recovery_key.dart';
+export 'src/wordlist.dart' show talachabiWordlist;
