@@ -1,7 +1,7 @@
 name: talachabi
 description: "Talachabi (তালাচাবি) — Zero-knowledge, open-source password manager."
 publish_to: 'none'
-version: 2026.12.10+10
+version: 2026.12.10+11
 
 environment:
   sdk: ^3.5.0
