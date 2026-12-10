@@ -373,18 +373,30 @@ jobs:
           $env:PSModulePath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\Modules"
           flutter pub get
           flutter gen-l10n
-          $buildArgs = @(
-            'build', 'windows', '--release',
-            "--build-name=$($env:VERSION_NAME)",
-            "--build-number=$($env:BUILD_NUMBER)"
-          )
+          $defines = @{}
           if (-not [string]::IsNullOrWhiteSpace($env:TALACHABI_GOOGLE_DESKTOP_CLIENT_ID)) {
-            $buildArgs += "--dart-define=TALACHABI_GOOGLE_DESKTOP_CLIENT_ID=$($env:TALACHABI_GOOGLE_DESKTOP_CLIENT_ID)"
+            $defines["TALACHABI_GOOGLE_DESKTOP_CLIENT_ID"] = $env:TALACHABI_GOOGLE_DESKTOP_CLIENT_ID
           }
           if (-not [string]::IsNullOrWhiteSpace($env:TALACHABI_GOOGLE_DESKTOP_CLIENT_SECRET)) {
-            $buildArgs += "--dart-define=TALACHABI_GOOGLE_DESKTOP_CLIENT_SECRET=$($env:TALACHABI_GOOGLE_DESKTOP_CLIENT_SECRET)"
+            $defines["TALACHABI_GOOGLE_DESKTOP_CLIENT_SECRET"] = $env:TALACHABI_GOOGLE_DESKTOP_CLIENT_SECRET
           }
-          & flutter @buildArgs
+          $defineArgs = @()
+          if ($defines.Count -gt 0) {
+            ($defines | ConvertTo-Json) | Set-Content -Path dart_defines.json -Encoding UTF8
+            $defineArgs = @('--dart-define-from-file', 'dart_defines.json')
+          }
+          # Retry once on transient pdfium download failures in printing plugin CMake.
+          for ($attempt = 1; $attempt -le 2; $attempt++) {
+            & flutter build windows --release --build-name $env:VERSION_NAME --build-number $env:BUILD_NUMBER @defineArgs
+            if ($LASTEXITCODE -eq 0) { break }
+            if ($attempt -eq 2) { exit $LASTEXITCODE }
+            Write-Warning "Windows build attempt $attempt failed; retrying after 10s..."
+            Start-Sleep -Seconds 10
+          }
+
+      - name: Clean ephemeral Windows OAuth defines
+        if: always()
+        run: Remove-Item -Force -ErrorAction SilentlyContinue apps/mobile/dart_defines.json
 
       - name: Package Windows ZIP
         env:
