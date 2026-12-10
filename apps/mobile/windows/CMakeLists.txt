@@ -58,6 +58,21 @@ add_subdirectory("runner")
 # them to the application.
 include(flutter/generated_plugins.cmake)
 
+# Visual Studio 2026 (v145+) is binary ABI-compatible with libsodium's v143 DLL.
+if(PLUGIN_BUNDLED_LIBRARIES)
+  set(_patched_plugin_libs "")
+  foreach(_lib IN LISTS PLUGIN_BUNDLED_LIBRARIES)
+    if(NOT EXISTS "${_lib}" AND _lib MATCHES "/v14[4-9]/libsodium\\.dll$")
+      string(REGEX REPLACE "/v14[4-9]/libsodium\\.dll$" "/v143/libsodium.dll" _fallback_lib "${_lib}")
+      if(EXISTS "${_fallback_lib}")
+        set(_lib "${_fallback_lib}")
+      endif()
+    endif()
+    list(APPEND _patched_plugin_libs "${_lib}")
+  endforeach()
+  set(PLUGIN_BUNDLED_LIBRARIES "${_patched_plugin_libs}")
+endif()
+
 
 # === Installation ===
 # Support files are copied into place next to the executable, so that it can
