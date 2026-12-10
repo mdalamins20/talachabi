@@ -1,10 +1,56 @@
 {
-  "latest_version": "1.0.0",
-  "latest_version_code": 8,
-  "min_supported_version_code": 1,
+  "latest_version": "2026.12.10",
+  "latest_version_code": 9,
+  "min_supported_version_code": 9,
   "mandatory": true,
-  "released_at": "2026-12-10T00:00:00+06:00",
-  "changelog": [],
-  "apks": {},
-  "downloads": {}
+  "released_at": "2026-12-10T19:45:59+06:00",
+  "release_url": "https://github.com/mdalamins20/talachabi/releases/tag/v2026.12.10%2B9",
+  "changelog": [
+    "✨ Add 6-platform auto-release pipeline, ProGuard/CMake fixes, and live website downloads",
+    "🛠️ Eliminate Generator page UI freeze and enable Gradle resValues for split-ABI releases",
+    "✨ Add mandatory in-app auto-updater and hardened GitHub Actions release pipeline"
+  ],
+  "apks": {
+    "arm64-v8a": {
+      "url": "https://github.com/mdalamins20/talachabi/releases/download/v2026.12.10%2B9/Talachabi-v2026.12.10-b9-arm64-v8a.apk",
+      "sha256": "5fea4720ea048390dcdbe87726f943492ee8b2cfdbb093a14a46382b282defb9",
+      "size_mb": 24.77
+    },
+    "armeabi-v7a": {
+      "url": "https://github.com/mdalamins20/talachabi/releases/download/v2026.12.10%2B9/Talachabi-v2026.12.10-b9-armeabi-v7a.apk",
+      "sha256": "b9e72083ceef42d3c2771556da1cec2ac3686ce11e6cc5363084fc89888c794a",
+      "size_mb": 23.12
+    },
+    "x86_64": {
+      "url": "https://github.com/mdalamins20/talachabi/releases/download/v2026.12.10%2B9/Talachabi-v2026.12.10-b9-x86_64.apk",
+      "sha256": "553949552f976a58d6dfc9724ce08e5961bfaa7b6f220247f549d47461a5f56d",
+      "size_mb": 26.26
+    }
+  },
+  "downloads": {
+    "extension": {
+      "filename": "Talachabi-v2026.12.10-b9-chrome-extension.zip",
+      "url": "https://github.com/mdalamins20/talachabi/releases/download/v2026.12.10%2B9/Talachabi-v2026.12.10-b9-chrome-extension.zip",
+      "sha256": "fb3ea7ef0b1be149fb9546083ed36423c262966392b4afec2145f66f1aed39c9",
+      "size_mb": 1.17
+    },
+    "ios": {
+      "filename": "Talachabi-v2026.12.10-b9-ios-unsigned.ipa",
+      "url": "https://github.com/mdalamins20/talachabi/releases/download/v2026.12.10%2B9/Talachabi-v2026.12.10-b9-ios-unsigned.ipa",
+      "sha256": "b5130962d609f719ac10d07fc9d64a8f94a9260e9f7c80fb18aee8707ce57d85",
+      "size_mb": 15.69
+    },
+    "linux": {
+      "filename": "Talachabi-v2026.12.10-b9-linux-x64.tar.gz",
+      "url": "https://github.com/mdalamins20/talachabi/releases/download/v2026.12.10%2B9/Talachabi-v2026.12.10-b9-linux-x64.tar.gz",
+      "sha256": "ac77c19de11ee4a4952e18e268fd62aa6ac171a4a7e012180cc0e41ea956f5c8",
+      "size_mb": 17.65
+    },
+    "macos": {
+      "filename": "Talachabi-v2026.12.10-b9-macos.zip",
+      "url": "https://github.com/mdalamins20/talachabi/releases/download/v2026.12.10%2B9/Talachabi-v2026.12.10-b9-macos.zip",
+      "sha256": "d41c7ad25306287e8b4ca3c71d984b6e5b5d469afc8b7e38ebe02015f259fd23",
+      "size_mb": 26.97
+    }
+  }
 }
