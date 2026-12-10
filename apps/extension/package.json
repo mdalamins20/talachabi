@@ -1,0 +1,32 @@
+{
+  "name": "talachabi-extension",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Talachabi Chrome Manifest V3 extension — Zero-knowledge password manager.",
+  "scripts": {
+    "dev": "vite build --watch",
+    "build": "tsc --noEmit && vite build && vite build --config vite.config.content.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@zxcvbn-ts/core": "^3.0.0",
+    "@zxcvbn-ts/language-common": "^3.0.0",
+    "@zxcvbn-ts/language-en": "^3.0.0",
+    "libsodium-wrappers-sumo": "^0.7.15",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.0.310",
+    "@types/libsodium-wrappers-sumo": "^0.7.5",
+    "@types/node": "^22.13.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "^5.7.3",
+    "vite": "^6.1.0",
+    "vitest": "^3.0.5"
+  }
+}

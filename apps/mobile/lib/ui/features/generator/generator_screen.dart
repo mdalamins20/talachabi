@@ -1,0 +1,361 @@
+import 'package:core_crypto/core_crypto.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../domain/models/password_strength.dart';
+import '../../../l10n/generated/app_localizations.dart';
+import '../../../state/app_providers.dart';
+import '../../core/theme/talachabi_colors.dart';
+import '../../core/theme/talachabi_typography.dart';
+import '../../core/widgets/strength_meter_bar.dart';
+
+/// Reusable CSPRNG generator panel used on the Generator tab and inside
+/// the Add/Edit Login inline bottom sheet (Spec Section 7.8 & 7.9).
+class GeneratorPanel extends ConsumerStatefulWidget {
+  const GeneratorPanel({
+    super.key,
+    this.onUsePassword,
+  });
+
+  /// When non-null, renders the primary "Use this password" button.
+  final ValueChanged<String>? onUsePassword;
+
+  @override
+  ConsumerState<GeneratorPanel> createState() => _GeneratorPanelState();
+}
+
+class _GeneratorPanelState extends ConsumerState<GeneratorPanel> {
+  bool _isPassphrase = false;
+  PasswordGenOptions _pwOptions = const PasswordGenOptions(length: 20);
+  PassphraseGenOptions _phraseOptions = const PassphraseGenOptions(wordCount: 5);
+  String _generated = '';
+  PasswordStrengthResult _strength = PasswordStrengthResult.empty;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _regenerate());
+  }
+
+  void _regenerate() {
+    final gen = ref.read(coreCryptoProvider).passwordGenerator;
+    final next = _isPassphrase
+        ? gen.generatePassphrase(_phraseOptions)
+        : gen.generatePassword(_pwOptions);
+    final nextStrength = PasswordStrengthEvaluator.evaluate(next);
+    if (mounted) {
+      setState(() {
+        _generated = next;
+        _strength = nextStrength;
+      });
+    }
+  }
+
+  Future<void> _copy() async {
+    if (_generated.isEmpty) return;
+    final l10n = AppLocalizations.of(context);
+    final timeout = ref.read(settingsProvider).clipboardTimeoutSeconds;
+    await ref.read(platformSecurityProvider).copySensitive(
+          _generated,
+          clearAfterSeconds: timeout,
+        );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(l10n.copiedSensitiveNotice(timeout))),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.tc;
+    final l10n = AppLocalizations.of(context);
+    final strength = _strength;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Monospaced generated preview card
+        Container(
+          padding: const EdgeInsets.all(TalachabiSpace.md),
+          decoration: BoxDecoration(
+            color: c.surface,
+            borderRadius: BorderRadius.circular(TalachabiSpace.radiusCard),
+            border: Border.all(color: c.border),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SelectableText(
+                _generated,
+                key: const Key('generator_preview_text'),
+                style: TalachabiTypography.passwordMono(c, fontSize: 19),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: TalachabiSpace.md),
+              StrengthMeterBar(result: strength, showDetails: false),
+              const SizedBox(height: TalachabiSpace.md),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      key: const Key('generator_regenerate_button'),
+                      onPressed: _regenerate,
+                      icon: const Icon(LucideIcons.refreshCw, size: 18),
+                      label: Text(l10n.regenerate),
+                    ),
+                  ),
+                  const SizedBox(width: TalachabiSpace.xs),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      key: const Key('generator_copy_button'),
+                      onPressed: _copy,
+                      icon: const Icon(LucideIcons.copy, size: 18),
+                      label: Text(l10n.copy),
+                    ),
+                  ),
+                ],
+              ),
+              if (widget.onUsePassword != null) ...[
+                const SizedBox(height: TalachabiSpace.sm),
+                FilledButton(
+                  key: const Key('generator_use_button'),
+                  onPressed: _generated.isEmpty
+                      ? null
+                      : () => widget.onUsePassword!(_generated),
+                  child: Text(l10n.useThisPassword),
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: TalachabiSpace.md),
+        SegmentedButton<bool>(
+          segments: [
+            ButtonSegment<bool>(
+              value: false,
+              label: Text(l10n.modePassword),
+              icon: const Icon(LucideIcons.keyRound, size: 16),
+            ),
+            ButtonSegment<bool>(
+              value: true,
+              label: Text(l10n.modePassphrase),
+              icon: const Icon(LucideIcons.wholeWord, size: 16),
+            ),
+          ],
+          selected: {_isPassphrase},
+          onSelectionChanged: (sel) {
+            setState(() => _isPassphrase = sel.first);
+            _regenerate();
+          },
+        ),
+        const SizedBox(height: TalachabiSpace.md),
+        if (!_isPassphrase) ...[
+          _buildPasswordControls(context, l10n),
+        ] else ...[
+          _buildPassphraseControls(context, l10n),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildPasswordControls(BuildContext context, AppLocalizations l10n) {
+    final c = context.tc;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(TalachabiSpace.md),
+        child: Column(
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  l10n.lengthLabel,
+                  style: Theme.of(context).textTheme.labelLarge,
+                ),
+                Text(
+                  '${_pwOptions.length}',
+                  style: TalachabiTypography.passwordMono(c, fontSize: 16)
+                      .copyWith(color: c.primary),
+                ),
+              ],
+            ),
+            Slider(
+              value: _pwOptions.length.toDouble(),
+              min: 8,
+              max: 128,
+              divisions: 120,
+              activeColor: c.primary,
+              onChanged: (v) {
+                setState(
+                  () => _pwOptions = _pwOptions.copyWith(length: v.round()),
+                );
+                _regenerate();
+              },
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(l10n.includeUppercase),
+              value: _pwOptions.uppercase,
+              onChanged: (v) {
+                setState(() => _pwOptions = _pwOptions.copyWith(uppercase: v));
+                _regenerate();
+              },
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(l10n.includeLowercase),
+              value: _pwOptions.lowercase,
+              onChanged: (v) {
+                setState(() => _pwOptions = _pwOptions.copyWith(lowercase: v));
+                _regenerate();
+              },
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(l10n.includeNumbers),
+              value: _pwOptions.digits,
+              onChanged: (v) {
+                setState(() => _pwOptions = _pwOptions.copyWith(digits: v));
+                _regenerate();
+              },
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(l10n.includeSymbols),
+              value: _pwOptions.symbols,
+              onChanged: (v) {
+                setState(() => _pwOptions = _pwOptions.copyWith(symbols: v));
+                _regenerate();
+              },
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(l10n.avoidAmbiguous),
+              value: _pwOptions.avoidAmbiguous,
+              onChanged: (v) {
+                setState(
+                  () => _pwOptions = _pwOptions.copyWith(avoidAmbiguous: v),
+                );
+                _regenerate();
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPassphraseControls(BuildContext context, AppLocalizations l10n) {
+    final c = context.tc;
+    const separators = ['-', '.', '_', ' '];
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(TalachabiSpace.md),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  l10n.wordsLabel,
+                  style: Theme.of(context).textTheme.labelLarge,
+                ),
+                Text(
+                  '${_phraseOptions.wordCount}',
+                  style: TalachabiTypography.passwordMono(c, fontSize: 16)
+                      .copyWith(color: c.primary),
+                ),
+              ],
+            ),
+            Slider(
+              value: _phraseOptions.wordCount.toDouble(),
+              min: 3,
+              max: 10,
+              divisions: 7,
+              activeColor: c.primary,
+              onChanged: (v) {
+                setState(
+                  () => _phraseOptions =
+                      _phraseOptions.copyWith(wordCount: v.round()),
+                );
+                _regenerate();
+              },
+            ),
+            Text(
+              l10n.separatorLabel,
+              style: Theme.of(context).textTheme.labelLarge,
+            ),
+            const SizedBox(height: TalachabiSpace.xs),
+            Wrap(
+              spacing: TalachabiSpace.xs,
+              children: [
+                for (final sep in separators)
+                  ChoiceChip(
+                    label: Text(sep == ' ' ? 'Space' : sep),
+                    selected: _phraseOptions.separator == sep,
+                    onSelected: (_) {
+                      setState(
+                        () => _phraseOptions =
+                            _phraseOptions.copyWith(separator: sep),
+                      );
+                      _regenerate();
+                    },
+                  ),
+              ],
+            ),
+            const SizedBox(height: TalachabiSpace.xs),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(l10n.capitalizeWords),
+              value: _phraseOptions.capitalize,
+              onChanged: (v) {
+                setState(
+                  () => _phraseOptions = _phraseOptions.copyWith(capitalize: v),
+                );
+                _regenerate();
+              },
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(l10n.includeNumberInPassphrase),
+              value: _phraseOptions.includeNumber,
+              onChanged: (v) {
+                setState(
+                  () => _phraseOptions =
+                      _phraseOptions.copyWith(includeNumber: v),
+                );
+                _regenerate();
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Dedicated Generator tab screen (Spec Section 7.9).
+class GeneratorScreen extends StatelessWidget {
+  const GeneratorScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    return Scaffold(
+      appBar: AppBar(title: Text(l10n.generatorTitle)),
+      body: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(TalachabiSpace.md),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 520),
+              child: const GeneratorPanel(),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

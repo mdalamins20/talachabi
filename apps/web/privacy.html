@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Privacy Policy — Talachabi (তালাচাবি)</title>
+    <meta
+      name="description"
+      content="Privacy Policy for Talachabi (তালাচাবি) zero-knowledge password manager across Android, iOS, Windows, Linux, macOS, and Chrome Extension."
+    />
+    <meta name="theme-color" content="#0E1116" />
+    <link rel="icon" type="image/svg+xml" href="/icons/talachabi.svg" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/styles.css" />
+    <script src="/site.js"></script>
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="container nav-inner">
+        <a class="brand" href="/">
+          <img src="/icons/talachabi.svg" alt="Talachabi logo" />
+          <span>
+            <span data-i18n="en">Talachabi</span>
+            <span data-i18n="bn">তালাচাবি</span>
+            <span class="brand-sub" data-i18n="en">তালাচাবি</span>
+            <span class="brand-sub" data-i18n="bn">Talachabi</span>
+          </span>
+        </a>
+
+        <nav class="nav-links" aria-label="Primary navigation">
+          <a href="/">
+            <span data-i18n="en">Home</span>
+            <span data-i18n="bn">হোম</span>
+          </a>
+          <a href="/privacy" class="active">
+            <span data-i18n="en">Privacy Policy</span>
+            <span data-i18n="bn">গোপনীয়তা নীতি</span>
+          </a>
+          <a href="/terms">
+            <span data-i18n="en">Terms</span>
+            <span data-i18n="bn">শর্তাবলি</span>
+          </a>
+        </nav>
+
+        <div class="nav-controls">
+          <button id="lang-toggle" class="pill-btn" type="button">বাংলা</button>
+          <button id="theme-toggle" class="pill-btn" type="button">☀</button>
+        </div>
+      </div>
+    </header>
+
+    <main>
+      <section class="doc-hero">
+        <div class="container-narrow reveal">
+          <div class="badge">
+            <span class="dot" aria-hidden="true"></span>
+            <span data-i18n="en">Zero-Knowledge · Zero Data Collection</span>
+            <span data-i18n="bn">জিরো-নলেজ · শূন্য তথ্য সংগ্রহ</span>
+          </div>
+          <h1>
+            <span data-i18n="en">Privacy Policy</span>
+            <span data-i18n="bn">গোপনীয়তা নীতি (Privacy Policy)</span>
+          </h1>
+          <div class="doc-meta">
+            <span>
+              <strong data-i18n="en">Application:</strong>
+              <strong data-i18n="bn">অ্যাপ্লিকেশন:</strong>
+              Talachabi (তালাচাবি)
+            </span>
+            <span>
+              <strong data-i18n="en">Effective Date:</strong>
+              <strong data-i18n="bn">কার্যকর তারিখ:</strong>
+              December 3, 2026
+            </span>
+            <span>
+              <strong data-i18n="en">Platforms:</strong>
+              <strong data-i18n="bn">প্ল্যাটফর্ম:</strong>
+              Android, iOS, Windows, Linux, macOS &amp; Chrome Extension
+            </span>
+          </div>
+        </div>
+      </section>
+
+      <section class="doc-body">
+        <div class="container-narrow">
+          <div class="callout reveal reveal-d1">
+            <h2 data-i18n="en">Plain-Language Summary</h2>
+            <h2 data-i18n="bn">সহজ ভাষায় সারসংক্ষেপ</h2>
+            <p data-i18n="en">
+              <strong>We collect zero personal data.</strong> Talachabi operates with no developer
+              backend servers, no analytics, no telemetry, no crash reporters, and no advertising
+              SDKs. Every password, card, TOTP secret, and note is encrypted locally on your device
+              using <code class="code-chip mono">libsodium</code> (Argon2id + XChaCha20-Poly1305)
+              before it is saved locally or optionally synced to your own Google Drive account.
+            </p>
+            <p data-i18n="bn">
+              <strong>তালাচাবি আপনার কোনো ব্যক্তিগত তথ্য সংগ্রহ করে না।</strong> আমাদের কোনো নিজস্ব
+              সার্ভার, অ্যানালিটিক্স, টেলিমেট্রি, ক্র্যাশ রিপোর্টার বা বিজ্ঞাপনের SDK নেই। আপনার
+              প্রতিটি পাসওয়ার্ড, কার্ড, TOTP কোড ও নোট আপনার ডিভাইসেই
+              <code class="code-chip mono">libsodium</code> (Argon2id + XChaCha20-Poly1305) দিয়ে
+              এনক্রিপ্ট হয় এবং ঐচ্ছিকভাবে শুধু আপনার নিজস্ব Google Drive-এ সংরক্ষিত হয়।
+            </p>
+          </div>
+
+          <article class="doc-section">
+            <h2 data-i18n="en">1. Information We Never Collect or Access</h2>
+            <h2 data-i18n="bn">১. যেসব তথ্য আমরা কখনোই সংগ্রহ বা অ্যাক্সেস করি না</h2>
+            <ul>
+              <li data-i18n="en">
+                <strong>Vault Contents &amp; Keys:</strong> We never receive, store, log, or have
+                access to your master password, derived Key Encryption Key (KEK), Vault Key,
+                Recovery Key, logins, payment cards, secure notes, identities, Wi-Fi passwords, API
+                keys, or TOTP secrets.
+              </li>
+              <li data-i18n="bn">
+                <strong>ভল্টের তথ্য ও কী:</strong> আপনার মাস্টার পাসওয়ার্ড, ডেরাইভড কী, ভল্ট কী,
+                রিকভারি কী, লগইন, কার্ড, সিকিউর নোট, ওয়াই-ফাই পাসওয়ার্ড, API কী বা TOTP সিক্রেট
+                আমরা কখনোই সংগ্রহ, লগ বা দেখতে পারি না।
+              </li>
+              <li data-i18n="en">
+                <strong>Tracking &amp; Telemetry:</strong> We do not collect usage analytics, IP
+                addresses, advertising IDs, device fingerprints, or crash logs.
+              </li>
+              <li data-i18n="bn">
+                <strong>ট্র্যাকিং ও টেলিমেট্রি:</strong> আমরা কোনো ব্যবহারের পরিসংখ্যান, IP ঠিকানা,
+                অ্যাডভার্টাইজিং আইডি, ডিভাইস ফিঙ্গারপ্রিন্ট বা ক্র্যাশ লগ সংগ্রহ করি না।
+              </li>
+            </ul>
+          </article>
+
+          <article class="doc-section">
+            <h2 data-i18n="en">2. Google Account &amp; Google Drive API Usage</h2>
+            <h2 data-i18n="bn">২. Google অ্যাকাউন্ট ও Google Drive API-এর ব্যবহার</h2>
+            <p data-i18n="en">
+              Talachabi works 100% offline in Local-only mode. Google Sign-In and Google Drive sync
+              are strictly optional and only activate when you choose to sign in. When enabled,
+              Talachabi requests only the minimum required Google OAuth scopes:
+            </p>
+            <p data-i18n="bn">
+              তালাচাবি সম্পূর্ণ অফলাইনেও কাজ করে। Google Sign-In ও Google Drive সিংক সম্পূর্ণ ঐচ্ছিক
+              এবং কেবল আপনি সাইন-ইন করলেই চালু হয়। চালু করলে তালাচাবি কেবল ন্যূনতম দুটি Google OAuth
+              স্কোপ চায়:
+            </p>
+            <ul>
+              <li data-i18n="en">
+                <code class="code-chip mono">https://www.googleapis.com/auth/drive.appdata</code> —
+                Grants access <strong>only</strong> to Talachabi's private, hidden application data
+                folder inside your own Google Drive to store and synchronize a single client-side
+                encrypted file (<code class="code-chip mono">talachabi-vault.json</code>). Talachabi
+                <strong>cannot</strong> view, list, read, modify, or delete any of your regular
+                Google Drive files, folders, documents, or photos.
+              </li>
+              <li data-i18n="bn">
+                <code class="code-chip mono">https://www.googleapis.com/auth/drive.appdata</code> —
+                কেবল আপনার Google Drive-এর গোপন অ্যাপ-ডেটা ফোল্ডারে একটিমাত্র এনক্রিপ্টেড ফাইল
+                (<code class="code-chip mono">talachabi-vault.json</code>) সংরক্ষণ ও সিংক করার
+                অনুমতি দেয়। আপনার Google Drive-এর অন্য কোনো ফাইল, ফোল্ডার বা ছবি তালাচাবি দেখতে বা
+                পরিবর্তন করতে পারে না।
+              </li>
+              <li data-i18n="en">
+                <code class="code-chip mono">email</code> — Used solely to display your signed-in
+                account email address inside the app's Settings screen so you know which Google
+                account your vault is synced with.
+              </li>
+              <li data-i18n="bn">
+                <code class="code-chip mono">email</code> — কেবল অ্যাপের Settings স্ক্রিনে আপনার
+                সাইন-ইন করা Google অ্যাকাউন্টের ইমেইল দেখানোর জন্য ব্যবহৃত হয়।
+              </li>
+            </ul>
+          </article>
+
+          <article class="doc-section">
+            <h2 data-i18n="en">3. Google API Services User Data Policy (Limited Use Disclosure)</h2>
+            <h2 data-i18n="bn">৩. Google API ইউজার ডেটা পলিসি (Limited Use ঘোষণা)</h2>
+            <p data-i18n="en">
+              Talachabi's use and transfer of information received from Google APIs to any other app
+              adheres strictly to the
+              <a
+                href="https://developers.google.com/terms/api-services-user-data-policy"
+                target="_blank"
+                rel="noopener noreferrer"
+                >Google API Services User Data Policy</a
+              >, including the <strong>Limited Use requirements</strong>.
+            </p>
+            <p data-i18n="bn">
+              Google API থেকে প্রাপ্ত তথ্যের ব্যবহার সম্পূর্ণভাবে
+              <a
+                href="https://developers.google.com/terms/api-services-user-data-policy"
+                target="_blank"
+                rel="noopener noreferrer"
+                >Google API Services User Data Policy</a
+              >
+              এবং এর <strong>Limited Use নীতিমালা</strong> অনুসরণ করে।
+            </p>
+            <ul>
+              <li data-i18n="en">
+                Data accessed via Google APIs is used exclusively to sync your encrypted vault
+                between your own devices.
+              </li>
+              <li data-i18n="bn">
+                Google API-এর ডেটা শুধুমাত্র আপনার নিজের ডিভাইসগুলোর মধ্যে এনক্রিপ্টেড ভল্ট সিংক
+                করার কাজেই ব্যবহৃত হয়।
+              </li>
+              <li data-i18n="en">
+                We never sell, rent, share, or transfer Google user data to third parties, data
+                brokers, advertisers, or AI/ML training models.
+              </li>
+              <li data-i18n="bn">
+                আমরা কখনোই ব্যবহারকারীর তথ্য কোনো তৃতীয় পক্ষ, বিজ্ঞাপনদাতা বা AI/ML মডেল প্রশিক্ষণের
+                জন্য বিক্রি বা শেয়ার করি না।
+              </li>
+              <li data-i18n="en">
+                No human (including the developer) ever reads your Google Drive app data, because
+                it is end-to-end encrypted on your device prior to upload.
+              </li>
+              <li data-i18n="bn">
+                আপলোডের আগেই ডিভাইসে এন্ড-টু-এন্ড এনক্রিপ্ট হয়ে যাওয়ায় ডেভেলপারসহ কোনো মানুষই কখনো
+                আপনার ডেটা পড়তে পারে না।
+              </li>
+            </ul>
+          </article>
+
+          <article class="doc-section">
+            <h2 data-i18n="en">4. Other Optional Third-Party Connections</h2>
+            <h2 data-i18n="bn">৪. অন্যান্য ঐচ্ছিক সংযোগ</h2>
+            <ul>
+              <li data-i18n="en">
+                <strong>Firebase Authentication (Identity Only):</strong> Used on mobile solely to
+                manage Google or Apple Sign-In sessions. No vault items, master passwords, or
+                cryptographic keys are ever sent to Firebase.
+              </li>
+              <li data-i18n="bn">
+                <strong>Firebase Authentication (শুধুমাত্র পরিচয়):</strong> মোবাইলে Google বা Apple
+                সাইন-ইন সেশন পরিচালনার জন্য ব্যবহৃত হয়। কোনো পাসওয়ার্ড বা কী কখনো Firebase-এ যায় না।
+              </li>
+              <li data-i18n="en">
+                <strong>Have I Been Pwned (HIBP) Breach Check (OFF by default):</strong> Disabled
+                unless you explicitly turn it on in Password Health. Uses k-anonymity—sending only
+                the first 5 hexadecimal characters of a password's SHA-1 hash with
+                <code class="code-chip mono">Add-Padding: true</code> to
+                <code class="code-chip mono">api.pwnedpasswords.com</code>. Your plaintext password
+                and full hash never leave your device.
+              </li>
+              <li data-i18n="bn">
+                <strong>Have I Been Pwned ব্রিচ চেক (ডিফল্টভাবে বন্ধ):</strong> আপনি হেলথ ট্যাবে চালু
+                না করলে এটি কাজ করে না। এটি k-anonymity ব্যবহার করে শুধু SHA-1 হ্যাশের প্রথম ৫ অক্ষর
+                পাঠায়; আসল পাসওয়ার্ড কখনোই ডিভাইসের বাইরে যায় না।
+              </li>
+            </ul>
+          </article>
+
+          <article class="doc-section">
+            <h2 data-i18n="en">5. Data Storage, Security &amp; Retention</h2>
+            <h2 data-i18n="bn">৫. ডেটা সংরক্ষণ, নিরাপত্তা ও ধারণকাল</h2>
+            <ul>
+              <li data-i18n="en">
+                <strong>On-Device Storage:</strong> Your encrypted vault is stored locally on your
+                device. Optional biometric unlock tokens and desktop OAuth refresh tokens are stored
+                exclusively in your operating system's hardware-backed secure credential storage
+                (Android Keystore, iOS/macOS Keychain, Windows Credential Manager, Linux libsecret).
+              </li>
+              <li data-i18n="bn">
+                <strong>ডিভাইস স্টোরেজ:</strong> আপনার এনক্রিপ্টেড ভল্ট আপনার ডিভাইসে থাকে এবং
+                বায়োমেট্রিক বা OAuth টোকেন কেবল অপারেটিং সিস্টেমের নিজস্ব সিকিউর স্টোরেজে সংরক্ষিত হয়।
+              </li>
+              <li data-i18n="en">
+                <strong>Chrome Extension Session Security:</strong> The active Vault Key exists only
+                in RAM (<code class="code-chip mono">chrome.storage.session</code> restricted to
+                trusted contexts) while unlocked and is automatically zeroed and cleared on lock.
+              </li>
+              <li data-i18n="bn">
+                <strong>ক্রোম এক্সটেনশন সেশন নিরাপত্তা:</strong> ভল্ট আনলক থাকা অবস্থায় কী শুধু RAM-এ
+                থাকে এবং লক করলেই স্বয়ংক্রিয়ভাবে মুছে যায়।
+              </li>
+              <li data-i18n="en">
+                <strong>Retention:</strong> Because we do not operate servers or hold your data, we
+                retain zero copies of your data. Your data remains strictly under your own control
+                until you delete it.
+              </li>
+              <li data-i18n="bn">
+                <strong>ডেটা ধারণকাল:</strong> আমাদের কোনো সার্ভার না থাকায় আমাদের কাছে আপনার তথ্যের
+                কোনো কপি থাকে না। যতদিন আপনি নিজে মুছে না ফেলবেন ততদিন ডেটা আপনার নিজের কাছেই থাকে।
+              </li>
+            </ul>
+          </article>
+
+          <article class="doc-section">
+            <h2 data-i18n="en">6. How to Delete Your Data &amp; Revoke Access</h2>
+            <h2 data-i18n="bn">৬. কীভাবে আপনার ডেটা মুছবেন ও অনুমতি প্রত্যাহার করবেন</h2>
+            <ul>
+              <li data-i18n="en">
+                <strong>Delete Local Data:</strong> Uninstall Talachabi or clear app/extension
+                storage on your device to permanently delete your local encrypted vault.
+              </li>
+              <li data-i18n="bn">
+                <strong>লোকাল ডেটা মুছুন:</strong> ডিভাইস থেকে তালাচাবি আনইন্সটল বা স্টোরেজ ক্লিয়ার
+                করলেই লোকাল এনক্রিপ্টেড ভল্ট স্থায়ীভাবে মুছে যাবে।
+              </li>
+              <li data-i18n="en">
+                <strong>Delete Cloud Backup &amp; Revoke Google Access:</strong> Open
+                <strong>Google Drive → Settings → Manage Apps → Talachabi → Delete hidden app data</strong>,
+                and revoke access anytime at
+                <a
+                  href="https://myaccount.google.com/permissions"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  >myaccount.google.com/permissions</a
+                >.
+              </li>
+              <li data-i18n="bn">
+                <strong>ক্লাউড ব্যাকআপ মুছুন ও গুগল অ্যাক্সেস বাতিল করুন:</strong>
+                <strong>Google Drive → Settings → Manage Apps → Talachabi → Delete hidden app data</strong>
+                থেকে ডেটা মুছতে পারবেন এবং
+                <a
+                  href="https://myaccount.google.com/permissions"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  >myaccount.google.com/permissions</a
+                >
+                থেকে যেকোনো সময় অ্যাক্সেস বাতিল করতে পারবেন।
+              </li>
+            </ul>
+          </article>
+
+          <div class="callout gold">
+            <h3 data-i18n="en">7. Open Source &amp; Contact</h3>
+            <h3 data-i18n="bn">৭. ওপেন সোর্স ও যোগাযোগ</h3>
+            <p data-i18n="en">
+              Talachabi is open source under the <strong>GNU AGPL-3.0</strong> license. Anyone can
+              audit the cryptographic implementation and verify zero telemetry. If you have any
+              privacy questions or security reports, contact the developer directly at:
+              <a href="mailto:mdalaminkhalifa2002@gmail.com">mdalaminkhalifa2002@gmail.com</a>.
+            </p>
+            <p data-i18n="bn">
+              তালাচাবি <strong>GNU AGPL-3.0</strong> লাইসেন্সের অধীনে ওপেন সোর্স। যেকোনো গোপনীয়তা বা
+              নিরাপত্তা-সংক্রান্ত প্রশ্নের জন্য ডেভেলপারের সাথে সরাসরি যোগাযোগ করুন:
+              <a href="mailto:mdalaminkhalifa2002@gmail.com">mdalaminkhalifa2002@gmail.com</a>।
+            </p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container">
+        <div class="footer-inner">
+          <a class="brand" href="/">
+            <img src="/icons/talachabi.svg" alt="Talachabi logo" />
+            <span>Talachabi · তালাচাবি</span>
+          </a>
+          <div class="footer-links">
+            <a href="/">
+              <span data-i18n="en">Home</span>
+              <span data-i18n="bn">হোম</span>
+            </a>
+            <a href="/privacy">
+              <span data-i18n="en">Privacy Policy</span>
+              <span data-i18n="bn">গোপনীয়তা নীতি</span>
+            </a>
+            <a href="/terms">
+              <span data-i18n="en">Terms of Service</span>
+              <span data-i18n="bn">ব্যবহারের শর্তাবলি</span>
+            </a>
+            <a href="mailto:mdalaminkhalifa2002@gmail.com">
+              <span data-i18n="en">Contact</span>
+              <span data-i18n="bn">যোগাযোগ</span>
+            </a>
+          </div>
+        </div>
+      </div>
+    </footer>
+  </body>
+</html>

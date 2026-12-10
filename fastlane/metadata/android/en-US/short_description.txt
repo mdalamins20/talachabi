@@ -1,0 +1,1 @@
+Zero-knowledge open-source password manager. Your passwords. Only yours.

@@ -1,0 +1,129 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  analyze-and-test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install libsodium for pure Dart tests
+        run: sudo apt-get update && sudo apt-get install -y libsodium23 libsodium-dev
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Analyze & test packages/vault_model
+        working-directory: packages/vault_model
+        run: |
+          dart pub get
+          dart analyze --fatal-infos
+          dart test
+
+      - name: Analyze & test packages/sync_drive
+        working-directory: packages/sync_drive
+        run: |
+          dart pub get
+          dart analyze --fatal-infos
+          dart test
+
+      - name: Analyze & test packages/core_crypto
+        working-directory: packages/core_crypto
+        run: |
+          dart pub get
+          dart analyze --fatal-infos
+          dart test
+
+      - name: Analyze & test apps/mobile
+        working-directory: apps/mobile
+        run: |
+          flutter pub get
+          flutter gen-l10n
+          flutter analyze --fatal-infos
+          flutter test
+
+      - name: Setup Node.js for Chrome extension
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Test & build apps/extension (including TEST_VECTORS.json)
+        working-directory: apps/extension
+        run: |
+          npm ci
+          npm test
+          npm run build
+
+  build-linux:
+    needs: analyze-and-test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux desktop dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libsecret-1-dev libjsoncpp-dev
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - working-directory: apps/mobile
+        run: |
+          flutter pub get
+          flutter gen-l10n
+          flutter build linux --release
+
+  build-windows:
+    needs: analyze-and-test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - working-directory: apps/mobile
+        run: |
+          flutter pub get
+          flutter gen-l10n
+          flutter build windows --release
+
+  build-macos:
+    needs: analyze-and-test
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - working-directory: apps/mobile
+        run: |
+          flutter pub get
+          flutter gen-l10n
+          flutter build macos --release
+
+  build-ios-no-codesign:
+    needs: analyze-and-test
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - working-directory: apps/mobile
+        run: |
+          flutter pub get
+          flutter gen-l10n
+          flutter build ios --release --no-codesign

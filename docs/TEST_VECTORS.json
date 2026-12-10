@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "description": "Canonical byte-identical libsodium test vectors for Talachabi (Dart sodium + TS libsodium-wrappers-sumo).",
+  "kdfCases": [
+    {
+      "name": "argon2id_interactive_utf8_bengali",
+      "password": "correct-horse-battery-staple-তালাচাবি",
+      "kdf": {
+        "alg": "argon2id",
+        "salt": "AQIDBAUGBwgJCgsMDQ4PEA==",
+        "mem": 8192,
+        "iter": 2,
+        "par": 1
+      },
+      "expectedKekB64": "vfTjE283QFeR5nyRevI5FDvJAqxwJNRVWRc5kUYlJok="
+    },
+    {
+      "name": "argon2id_mobile_default_64mib_iter3",
+      "password": "correct-horse-battery-staple-তালাচাবি",
+      "kdf": {
+        "alg": "argon2id",
+        "salt": "AQIDBAUGBwgJCgsMDQ4PEA==",
+        "mem": 65536,
+        "iter": 3,
+        "par": 1
+      },
+      "expectedKekB64": "Yczq1+o3yqclzt+DCcFAg+rlTwGr1k+TyFZfS2M1YZQ="
+    }
+  ],
+  "recoveryKeyCase": {
+    "rawBytesB64": "EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8=",
+    "encodedBase32": "CAIR-EEYU-CULB-OGAZ-DINR-YHI6-D4QC-CIRD-EQSS-MJZI-FEVC-WLBN-FYXQ"
+  },
+  "wrapVaultKeyCase": {
+    "version": 1,
+    "vaultKeyB64": "oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9vr8=",
+    "kekB64": "Yczq1+o3yqclzt+DCcFAg+rlTwGr1k+TyFZfS2M1YZQ=",
+    "recoveryKeyB64": "EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8=",
+    "passwordWrapAad": "talachabi:v1:wrap:password",
+    "recoveryWrapAad": "talachabi:v1:wrap:recovery",
+    "wrappedByPassword": {
+      "nonce": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3",
+      "ct": "zOLCVsVVaUCRwE8gWh43T612WyhvyFxgtkuoZU9C8VPqPOBhnkLDmg+FBo0Z1rgZ"
+    },
+    "wrappedByRecovery": {
+      "nonce": "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZX",
+      "ct": "zK+K8vhBduDm6w9nado4JUA/atG72C+/0YV0JHdOXB4oSSj+I6SOnLveymbBbhKv"
+    }
+  },
+  "itemAeadCase": {
+    "version": 1,
+    "itemId": "550e8400-e29b-41d4-a716-446655440000",
+    "rev": 1,
+    "aad": "talachabi:v1:item:550e8400-e29b-41d4-a716-446655440000:1",
+    "vaultKeyB64": "oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9vr8=",
+    "plaintextUtf8": "{\"id\":\"550e8400-e29b-41d4-a716-446655440000\",\"type\":\"login\",\"title\":\"Example\",\"login\":{\"username\":\"alice@example.com\",\"password\":\"s3cr3t-test-value\"}}",
+    "encrypted": {
+      "nonce": "YGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3",
+      "ct": "OHkqKJprvJrqoA60RdJ4fwe+aedAtFeGlIhtyd7y21jzdsYBBhA8PnpJtJSS8PAjlkUTwbK0nkruVtLYnIqwgJ4HQHsBHapTZo7yWUeoGrP3Q4AvevjBj16mCcBGue0hiSuWNZXMLyHBt/MknR/KD945ilcxKPxUuFQ0j9XforyIO2EmT+ZBnlWJLMg/pffpwORtdtFzy+yRf6eYoEJlAdRGl6MkFw=="
+    }
+  }
+}

@@ -1,0 +1,5 @@
+v1.0.0 — Production hardening release:
+- R8 shrinking & obfuscation, cleartext HTTP disabled, cloud backup disabled
+- Reproducible build scripts & F-Droid metadata recipe
+- Public threat model, third-party audit scope, privacy policy, and bug bounty page
+- In-app audit status in Settings -> About

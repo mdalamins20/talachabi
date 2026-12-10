@@ -1,0 +1,387 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Talachabi (তালাচাবি) — Zero-Knowledge Open-Source Password Manager</title>
+    <meta
+      name="description"
+      content="Talachabi (তালাচাবি) is a 100% free, open-source, zero-knowledge password manager for Android, iOS, Windows, Linux, macOS, and Chrome. Encrypted on your device with Argon2id and XChaCha20-Poly1305."
+    />
+    <meta name="theme-color" content="#0E1116" />
+    <link rel="icon" type="image/svg+xml" href="/icons/talachabi.svg" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/styles.css" />
+    <script src="/site.js"></script>
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="container nav-inner">
+        <a class="brand" href="/">
+          <img src="/icons/talachabi.svg" alt="Talachabi logo" />
+          <span>
+            <span data-i18n="en">Talachabi</span>
+            <span data-i18n="bn">তালাচাবি</span>
+            <span class="brand-sub" data-i18n="en">তালাচাবি</span>
+            <span class="brand-sub" data-i18n="bn">Talachabi</span>
+          </span>
+        </a>
+
+        <nav class="nav-links" aria-label="Primary navigation">
+          <a href="#security">
+            <span data-i18n="en">Security</span>
+            <span data-i18n="bn">নিরাপত্তা</span>
+          </a>
+          <a href="#features">
+            <span data-i18n="en">Features</span>
+            <span data-i18n="bn">ফিচারসমূহ</span>
+          </a>
+          <a href="#platforms">
+            <span data-i18n="en">Platforms</span>
+            <span data-i18n="bn">প্ল্যাটফর্ম</span>
+          </a>
+          <a href="/privacy">
+            <span data-i18n="en">Privacy Policy</span>
+            <span data-i18n="bn">গোপনীয়তা নীতি</span>
+          </a>
+        </nav>
+
+        <div class="nav-controls">
+          <button id="lang-toggle" class="pill-btn" type="button">বাংলা</button>
+          <button id="theme-toggle" class="pill-btn" type="button">☀</button>
+        </div>
+      </div>
+    </header>
+
+    <main>
+      <section class="hero">
+        <div class="container hero-grid">
+          <div class="reveal">
+            <div class="badge">
+              <span class="dot" aria-hidden="true"></span>
+              <span data-i18n="en">Open-Source · Zero-Knowledge · Free Forever</span>
+              <span data-i18n="bn">ওপেন-সোর্স · জিরো-নলেজ · চিরকাল ফ্রি</span>
+            </div>
+
+            <h1>
+              <span data-i18n="en">
+                Your passwords.<br /><span class="gold">Only yours.</span>
+              </span>
+              <span data-i18n="bn">
+                আপনার পাসওয়ার্ড,<br /><span class="gold">শুধু আপনার।</span>
+              </span>
+            </h1>
+
+            <p class="hero-lead">
+              <span data-i18n="en">
+                Talachabi encrypts every login, card, TOTP code, and secure note directly on your
+                device with libsodium before anything ever touches your own private Google Drive.
+                No developer servers. No subscriptions. No tracking.
+              </span>
+              <span data-i18n="bn">
+                তালাচাবি আপনার প্রতিটি লগইন, কার্ড, TOTP কোড ও সিকিউর নোট সরাসরি আপনার ডিভাইসেই
+                libsodium দিয়ে এনক্রিপ্ট করে আপনার নিজস্ব Google Drive-এ সংরক্ষণ করে। কোনো ডেভেলপার
+                সার্ভার নেই, কোনো সাবস্ক্রিপশন নেই, কোনো ট্র্যাকিং নেই।
+              </span>
+            </p>
+
+            <div class="hero-actions">
+              <a class="btn btn-primary" href="#platforms">
+                <span data-i18n="en">Explore Platforms</span>
+                <span data-i18n="bn">সব প্ল্যাটফর্ম দেখুন</span>
+              </a>
+              <a class="btn btn-outline" href="/privacy">
+                <span data-i18n="en">Read Privacy Policy</span>
+                <span data-i18n="bn">গোপনীয়তা নীতি পড়ুন</span>
+              </a>
+            </div>
+
+            <div class="trust-strip">
+              <span><span class="dot"></span> Argon2id + XChaCha20-Poly1305</span>
+              <span><span class="dot"></span> GNU AGPL-3.0</span>
+              <span>
+                <span class="dot"></span>
+                <span data-i18n="en">Zero Telemetry</span>
+                <span data-i18n="bn">শূন্য ট্র্যাকিং</span>
+              </span>
+            </div>
+          </div>
+
+          <aside class="vault-card reveal reveal-d1" aria-label="Zero-Knowledge Encryption Pipeline">
+            <div class="vault-card-head">
+              <strong data-i18n="en">On-Device Vault Pipeline</strong>
+              <strong data-i18n="bn">ডিভাইস-ভিত্তিক এনক্রিপশন ধাপ</strong>
+              <span class="vault-chip mono">libsodium</span>
+            </div>
+            <div class="pipeline">
+              <div class="pipe-step">
+                <div class="pipe-label" data-i18n="en">1. Key Derivation (Local Only)</div>
+                <div class="pipe-label" data-i18n="bn">১. কী ডেরিভেশন (শুধু ডিভাইসে)</div>
+                <div class="pipe-value mono">Argon2id (64 MiB · 3 iter)</div>
+                <div class="pipe-sub" data-i18n="en">Master password never leaves your device</div>
+                <div class="pipe-sub" data-i18n="bn">মাস্টার পাসওয়ার্ড কখনো ডিভাইসের বাইরে যায় না</div>
+              </div>
+              <div class="pipe-step">
+                <div class="pipe-label" data-i18n="en">2. Authenticated Encryption</div>
+                <div class="pipe-label" data-i18n="bn">২. অথেন্টিকেটেড এনক্রিপশন</div>
+                <div class="pipe-value mono">XChaCha20-Poly1305 AEAD</div>
+                <div class="pipe-sub" data-i18n="en">Random 24-byte nonce &amp; AAD per item</div>
+                <div class="pipe-sub" data-i18n="bn">প্রতিটি আইটেমের জন্য আলাদা ২৪-বাইট নন্স ও AAD</div>
+              </div>
+              <div class="pipe-step">
+                <div class="pipe-label" data-i18n="en">3. Optional Cloud Sync</div>
+                <div class="pipe-label" data-i18n="bn">৩. ঐচ্ছিক ক্লাউড সিংক</div>
+                <div class="pipe-value mono">Google Drive appDataFolder</div>
+                <div class="pipe-sub" data-i18n="en">Encrypted ciphertext only · drive.appdata scope</div>
+                <div class="pipe-sub" data-i18n="bn">শুধু এনক্রিপ্টেড ফাইল · কেবল drive.appdata স্কোপ</div>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <section id="security" class="section">
+        <div class="container">
+          <div class="section-head reveal">
+            <div class="eyebrow">
+              <span data-i18n="en">Cryptographic Foundation</span>
+              <span data-i18n="bn">ক্রিপ্টোগ্রাফিক নিরাপত্তা</span>
+            </div>
+            <h2>
+              <span data-i18n="en">Zero-knowledge by architecture, not just promise.</span>
+              <span data-i18n="bn">কেবল প্রতিশ্রুতি নয়, গঠনেই শতভাগ জিরো-নলেজ।</span>
+            </h2>
+            <p class="section-desc">
+              <span data-i18n="en">
+                Google, Firebase, and the developer can never read a single password. Your vault
+                unlocks strictly on your hardware using standard, audited cryptography.
+              </span>
+              <span data-i18n="bn">
+                গুগল, ফায়ারবেস বা ডেভেলপার—কেউই কখনো আপনার একটি পাসওয়ার্ডও পড়তে পারবে না। সব
+                ডিক্রিপশন শুধু আপনার নিজের ডিভাইসেই হয়।
+              </span>
+            </p>
+          </div>
+
+          <div class="grid-3">
+            <article class="card reveal">
+              <div class="card-icon">🔑</div>
+              <h3 data-i18n="en">libsodium Only</h3>
+              <h3 data-i18n="bn">শুধুমাত্র libsodium</h3>
+              <p data-i18n="en">
+                Zero custom ciphers. Key derivation uses Argon2id and item encryption uses
+                XChaCha20-Poly1305 AEAD verified with shared cross-platform test vectors.
+              </p>
+              <p data-i18n="bn">
+                কোনো বানানো সাইফার নেই। Argon2id ও XChaCha20-Poly1305 AEAD দিয়ে মোবাইল, ডেস্কটপ ও
+                এক্সটেনশনে বাইট-আইডেন্টিক্যাল এনক্রিপশন নিশ্চিত করা হয়।
+              </p>
+            </article>
+
+            <article class="card reveal reveal-d1">
+              <div class="card-icon teal">☁</div>
+              <h3 data-i18n="en">Your Own Google Drive</h3>
+              <h3 data-i18n="bn">আপনার নিজের Google Drive</h3>
+              <p data-i18n="en">
+                Cloud sync uses strictly the hidden <code class="mono">drive.appdata</code> scope.
+                Talachabi cannot see, list, or read any of your personal Drive documents or photos.
+              </p>
+              <p data-i18n="bn">
+                ক্লাউড সিংক কেবল গোপন <code class="mono">drive.appdata</code> ফোল্ডার ব্যবহার করে।
+                আপনার ড্রাইভের অন্য কোনো ফাইল বা ছবি তালাচাবি দেখতে পায় না।
+              </p>
+            </article>
+
+            <article class="card reveal reveal-d2">
+              <div class="card-icon">🛡</div>
+              <h3 data-i18n="en">Emergency Recovery Key</h3>
+              <h3 data-i18n="bn">ইমার্জেন্সি রিকভারি কী</h3>
+              <p data-i18n="en">
+                A 256-bit Recovery Key with printable offline PDF backup wraps a second copy of your
+                Vault Key—so you stay in total control without relying on any password reset server.
+              </p>
+              <p data-i18n="bn">
+                ২৫৬-বিট রিকভারি কী ও প্রিন্টযোগ্য অফলাইন পিডিএফ ব্যাকআপ আপনাকে সম্পূর্ণ নিয়ন্ত্রণ
+                দেয়—কোনো পাসওয়ার্ড রিসেট সার্ভারের ওপর নির্ভর করতে হয় না।
+              </p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section id="features" class="section">
+        <div class="container">
+          <div class="section-head">
+            <div class="eyebrow">
+              <span data-i18n="en">Free Forever</span>
+              <span data-i18n="bn">চিরকাল বিনামূল্যে</span>
+            </div>
+            <h2>
+              <span data-i18n="en">Every essential security tool unlocked from day one.</span>
+              <span data-i18n="bn">প্রথম দিন থেকেই সব প্রিমিয়াম সিকিউরিটি ফিচার সম্পূর্ণ ফ্রি।</span>
+            </h2>
+          </div>
+
+          <div class="grid-3">
+            <article class="card">
+              <h3 data-i18n="en">Unlimited Vault Items</h3>
+              <h3 data-i18n="bn">আনলিমিটেড ভল্ট আইটেম</h3>
+              <p data-i18n="en">
+                Store unlimited logins, payment cards, secure notes, identities, Wi-Fi passwords,
+                and API keys across unlimited devices.
+              </p>
+              <p data-i18n="bn">
+                আনলিমিটেড ডিভাইসে যত খুশি লগইন, কার্ড, সিকিউর নোট, আইডেন্টিটি, ওয়াই-ফাই ও API কী
+                সংরক্ষণ করুন।
+              </p>
+            </article>
+
+            <article class="card">
+              <h3 data-i18n="en">Offline 2FA TOTP</h3>
+              <h3 data-i18n="bn">অফলাইন ২-ফ্যাক্টর TOTP</h3>
+              <p data-i18n="en">
+                Built-in RFC 6238 TOTP authenticator with live 30-second countdown ring—works 100%
+                offline inside your encrypted vault.
+              </p>
+              <p data-i18n="bn">
+                বিল্ট-ইন RFC 6238 TOTP অথেন্টিকেটর ও লাইভ ৩০-সেকেন্ড কাউন্টডাউন রিং—সম্পূর্ণ অফলাইনে
+                কাজ করে।
+              </p>
+            </article>
+
+            <article class="card">
+              <h3 data-i18n="en">Password Health &amp; HIBP</h3>
+              <h3 data-i18n="bn">পাসওয়ার্ড হেলথ ও ব্রিচ চেক</h3>
+              <p data-i18n="en">
+                Detect weak, reused, and old passwords offline, plus opt-in k-anonymity Have I Been
+                Pwned breach checking (off by default).
+              </p>
+              <p data-i18n="bn">
+                দুর্বল বা পুনরাবৃত্ত পাসওয়ার্ড অফলাইনেই শনাক্ত করুন এবং ঐচ্ছিক k-anonymity ব্রিচ চেক
+                ব্যবহার করুন।
+              </p>
+            </article>
+
+            <article class="card">
+              <h3 data-i18n="en">System Autofill</h3>
+              <h3 data-i18n="bn">সিস্টেম অটোফিল</h3>
+              <p data-i18n="en">
+                Native Android Autofill, iOS Credential Provider, and Chrome MV3 extension autofill
+                with strict registrable-domain matching.
+              </p>
+              <p data-i18n="bn">
+                নেটিভ Android অটোফিল, iOS ক্রেডেনশিয়াল প্রোভাইডার ও Chrome এক্সটেনশনে নিরাপদ ডোমেইন
+                ভেরিফাইড অটোফিল।
+              </p>
+            </article>
+
+            <article class="card">
+              <h3 data-i18n="en">Easy Import &amp; Export</h3>
+              <h3 data-i18n="bn">সহজ ইমপোর্ট ও এক্সপোর্ট</h3>
+              <p data-i18n="en">
+                Migrate in seconds from Chrome, Bitwarden, LastPass, or 1Password, and export
+                encrypted vault backups anytime.
+              </p>
+              <p data-i18n="bn">
+                Chrome, Bitwarden, LastPass বা 1Password থেকে কয়েক সেকেন্ডেই ডেটা আনুন এবং যেকোনো
+                সময় এনক্রিপ্টেড ব্যাকআপ নিন।
+              </p>
+            </article>
+
+            <article class="card">
+              <h3 data-i18n="en">English &amp; বাংলা</h3>
+              <h3 data-i18n="bn">বাংলা ও ইংরেজি</h3>
+              <p data-i18n="en">
+                First-class native Bengali and English support across mobile, desktop, and browser
+                extension with instant switching.
+              </p>
+              <p data-i18n="bn">
+                মোবাইল, ডেস্কটপ ও ব্রাউজার এক্সটেনশনে প্রথম দিন থেকেই পূর্ণাঙ্গ বাংলা ও ইংরেজি
+                সাপোর্ট।
+              </p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section id="platforms" class="section">
+        <div class="container">
+          <div class="section-head">
+            <div class="eyebrow">
+              <span data-i18n="en">Seamless 3-Way Sync</span>
+              <span data-i18n="bn">ক্রস-প্ল্যাটফর্ম সিংক</span>
+            </div>
+            <h2>
+              <span data-i18n="en">One encrypted vault across every device you own.</span>
+              <span data-i18n="bn">আপনার প্রতিটি ডিভাইসে একই এনক্রিপ্টেড ভল্ট।</span>
+            </h2>
+          </div>
+
+          <div class="platform-grid">
+            <div class="platform-card">
+              <strong>Android &amp; iOS</strong>
+              <span data-i18n="en">Flutter mobile app with biometric unlock, autofill, and background Drive sync.</span>
+              <span data-i18n="bn">বায়োমেট্রিক আনলক, অটোফিল ও অটো Google Drive সিংকসহ মোবাইল অ্যাপ।</span>
+            </div>
+            <div class="platform-card">
+              <strong>Windows · Linux · macOS</strong>
+              <span data-i18n="en">Native desktop app with keyboard shortcuts, screen-capture protection, and RFC 8252 PKCE sync.</span>
+              <span data-i18n="bn">কিবোর্ড শর্টকাট, স্ক্রিন-ক্যাপচার সুরক্ষা ও PKCE সিংকসহ ডেস্কটপ অ্যাপ।</span>
+            </div>
+            <div class="platform-card">
+              <strong>Chrome · Edge · Brave</strong>
+              <span data-i18n="en">Manifest V3 browser extension with RAM-only session keys and byte-identical vault sync.</span>
+              <span data-i18n="bn">RAM-ভিত্তিক সেশন কী ও বাইট-আইডেন্টিক্যাল সিংকসহ Manifest V3 এক্সটেনশন।</span>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container">
+        <div class="footer-inner">
+          <a class="brand" href="/">
+            <img src="/icons/talachabi.svg" alt="Talachabi logo" />
+            <span>Talachabi · তালাচাবি</span>
+          </a>
+
+          <div class="footer-links">
+            <a href="/">
+              <span data-i18n="en">Home</span>
+              <span data-i18n="bn">হোম</span>
+            </a>
+            <a href="/privacy">
+              <span data-i18n="en">Privacy Policy</span>
+              <span data-i18n="bn">গোপনীয়তা নীতি</span>
+            </a>
+            <a href="/terms">
+              <span data-i18n="en">Terms of Service</span>
+              <span data-i18n="bn">ব্যবহারের শর্তাবলি</span>
+            </a>
+            <a href="mailto:mdalaminkhalifa2002@gmail.com">
+              <span data-i18n="en">Contact</span>
+              <span data-i18n="bn">যোগাযোগ</span>
+            </a>
+          </div>
+        </div>
+
+        <p class="footer-note">
+          <span data-i18n="en">
+            © 2026 Talachabi by Muhammad Al-amin · Open Source (GNU AGPL-3.0) · Zero-Knowledge · No Trackers or Cookies.
+          </span>
+          <span data-i18n="bn">
+            © ২০২৬ তালাচাবি (মুহাম্মদ আল-আমিন) · ওপেন সোর্স (GNU AGPL-3.0) · জিরো-নলেজ · কোনো ট্র্যাকার বা কুকি নেই।
+          </span>
+        </p>
+      </div>
+    </footer>
+  </body>
+</html>

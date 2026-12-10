@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Talachabi Logo">
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="#0E1116" stroke="#2A3340" stroke-width="3"/>
+  <path d="M44 56V42C44 30.954 52.954 22 64 22C75.046 22 84 30.954 84 42V56" fill="none" stroke="#F2B134" stroke-width="9" stroke-linecap="round"/>
+  <rect x="30" y="54" width="68" height="52" rx="14" fill="#F2B134"/>
+  <circle cx="64" cy="73" r="8" fill="#0E1116"/>
+  <rect x="60.5" y="78" width="7" height="17" rx="3" fill="#0E1116"/>
+  <rect x="66.5" y="85" width="5" height="3.5" rx="1.2" fill="#0E1116"/>
+  <rect x="66.5" y="90.5" width="4" height="3.5" rx="1.2" fill="#0E1116"/>
+</svg>

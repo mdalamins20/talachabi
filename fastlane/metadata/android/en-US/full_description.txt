@@ -1,0 +1,7 @@
+Talachabi is a free, open-source, zero-knowledge password manager built with libsodium (Argon2id + XChaCha20-Poly1305).
+
+- 100% zero-knowledge: all encryption happens on your device. No developer servers, no telemetry, no analytics, no ads.
+- Free forever: unlimited items, TOTP 2FA codes, opt-in breach checks, password health report, secure notes, cards, identities, Wi-Fi, API keys, and printable Recovery Key PDF.
+- Accessibility-free Android Autofill with inline keyboard suggestions and biometric verification.
+- Offline-first vault with optional private Google Drive appDataFolder sync.
+- Full English and natural Bengali (বাংলা) support with offline bundled fonts.

@@ -1,0 +1,398 @@
+name: Talachabi Android Auto Release
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - 'version.json'
+      - 'README.md'
+      - '**/*.md'
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'Optional version name override (default: CalVer YYYY.MM.DD in UTC+6)'
+        required: false
+        type: string
+      extra_note:
+        description: 'Optional extra highlight bullet to prepend to release notes'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: talachabi-auto-release
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    name: Build Split APKs & Publish GitHub Release
+    runs-on: ubuntu-latest
+    # Double anti-loop guard: never re-trigger on automated release commits.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (!contains(github.event.head_commit.message, '[skip ci]') &&
+       !startsWith(github.event.head_commit.message, 'chore(release):'))
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Java 17 (Temurin)
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Flutter (pinned to local SDK 3.44.8)
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.8'
+          channel: 'stable'
+          cache: true
+
+      - name: Validate required signing secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          missing=()
+          [ -z "$KEYSTORE_BASE64" ] && missing+=("KEYSTORE_BASE64")
+          [ -z "$KEYSTORE_PASSWORD" ] && missing+=("KEYSTORE_PASSWORD")
+          [ -z "$KEY_ALIAS" ] && missing+=("KEY_ALIAS")
+          [ -z "$KEY_PASSWORD" ] && missing+=("KEY_PASSWORD")
+          if [ ${#missing[@]} -ne 0 ]; then
+            echo "::error::Missing required GitHub Actions signing secrets: ${missing[*]}. Add them under Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
+      - name: Compute CalVer version (UTC+6) and next build number
+        id: version
+        env:
+          OVERRIDE_VERSION: ${{ inputs.version_name }}
+        run: |
+          python3 - <<'PY'
+          import datetime
+          import json
+          import os
+          import re
+
+          tz_bd = datetime.timezone(datetime.timedelta(hours=6))
+          now_bd = datetime.datetime.now(tz_bd)
+
+          override = (os.environ.get("OVERRIDE_VERSION") or "").strip()
+          version_name = override if override else now_bd.strftime("%Y.%m.%d")
+
+          pubspec_build = 0
+          with open("apps/mobile/pubspec.yaml", "r", encoding="utf-8") as f:
+              for line in f:
+                  m = re.match(r"^\s*version:\s*[^\s+]+\+(\d+)\s*$", line)
+                  if m:
+                      pubspec_build = int(m.group(1))
+                      break
+
+          version_json_build = 0
+          if os.path.exists("version.json"):
+              with open("version.json", "r", encoding="utf-8") as f:
+                  data = json.load(f)
+                  version_json_build = int(data.get("latest_version_code", 0) or 0)
+
+          next_build = max(pubspec_build, version_json_build) + 1
+          tag = f"v{version_name}+{next_build}"
+          released_at = now_bd.replace(microsecond=0).isoformat()
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"version_name={version_name}\n")
+              out.write(f"build_number={next_build}\n")
+              out.write(f"tag={tag}\n")
+              out.write(f"released_at={released_at}\n")
+
+          print(f"Resolved release: {tag} (pubspec={pubspec_build}, version.json={version_json_build})")
+          PY
+
+      - name: Generate formatted commit changelog
+        env:
+          EXTRA_NOTE: ${{ inputs.extra_note }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          BUILD_NUMBER: ${{ steps.version.outputs.build_number }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+
+          def run_git(args):
+              res = subprocess.run(
+                  ["git", *args],
+                  capture_output=True,
+                  text=True,
+                  check=False,
+              )
+              return res.returncode, res.stdout.strip()
+
+          rc, prev_tag = run_git(["describe", "--tags", "--abbrev=0"])
+          if rc == 0 and prev_tag:
+              _, raw_log = run_git(["log", f"{prev_tag}..HEAD", "--no-merges", "--pretty=format:%s"])
+          else:
+              _, raw_log = run_git(["log", "--no-merges", "-n", "15", "--pretty=format:%s"])
+
+          prefix_rules = [
+              (re.compile(r"^feat(?:\([^)]*\))?!?:\s*", re.I), "✨"),
+              (re.compile(r"^fix(?:\([^)]*\))?!?:\s*", re.I), "🛠️"),
+              (re.compile(r"^perf(?:\([^)]*\))?!?:\s*", re.I), "⚡"),
+              (re.compile(r"^(?:ui|style)(?:\([^)]*\))?!?:\s*", re.I), "🎨"),
+              (re.compile(r"^refactor(?:\([^)]*\))?!?:\s*", re.I), "♻️"),
+              (re.compile(r"^(?:sec|security)(?:\([^)]*\))?!?:\s*", re.I), "🔒"),
+          ]
+
+          items = []
+          seen = set()
+
+          extra = (os.environ.get("EXTRA_NOTE") or "").strip()
+          if extra:
+              bullet = extra if any(extra.startswith(e) for e in ("✨", "🛠️", "⚡", "🎨", "♻️", "🔒", "✅")) else f"✨ {extra}"
+              items.append(bullet)
+              seen.add(bullet.lower())
+
+          for line in raw_log.splitlines():
+              subject = line.strip()
+              if not subject:
+                  continue
+              lower = subject.lower()
+              if (
+                  "[skip ci]" in lower
+                  or lower.startswith("chore(release):")
+                  or subject.startswith("Merge ")
+                  or re.match(r"^ci(?:\([^)]*\))?:", lower)
+              ):
+                  continue
+
+              emoji = "✅"
+              cleaned = subject
+              for pattern, icon in prefix_rules:
+                  if pattern.match(subject):
+                      emoji = icon
+                      cleaned = pattern.sub("", subject, count=1).strip()
+                      break
+
+              if not cleaned:
+                  continue
+              cleaned = cleaned[0].upper() + cleaned[1:] if len(cleaned) > 1 else cleaned.upper()
+              formatted = f"{emoji} {cleaned}"
+              key = formatted.lower()
+              if key not in seen:
+                  seen.add(key)
+                  items.append(formatted)
+              if len(items) >= 15:
+                  break
+
+          if not items:
+              items = ["🔒 Security hardening and stability improvements"]
+
+          with open("release_changelog.json", "w", encoding="utf-8") as f:
+              json.dump(items, f, ensure_ascii=False, indent=2)
+
+          version_name = os.environ["VERSION_NAME"]
+          build_number = os.environ["BUILD_NUMBER"]
+          tag = os.environ["TAG"]
+
+          md_lines = [
+              f"## Talachabi v{version_name} (Build {build_number})",
+              "",
+              "### What's New",
+              *[f"- {item}" for item in items],
+              "",
+              "### Security & Verification",
+              "- Zero-knowledge, XChaCha20-Poly1305, Argon2id, open source.",
+              "- All split APKs are R8-hardened, obfuscated, and verified in-app via strict SHA-256 checksums.",
+              f"- Release tag: `{tag}`",
+              "",
+          ]
+          with open("release_notes.md", "w", encoding="utf-8") as f:
+              f.write("\n".join(md_lines))
+          PY
+
+      - name: Configure ephemeral release signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n' | base64 --decode > apps/mobile/android/app/upload-keystore.jks
+          cat <<EOF > apps/mobile/android/key.properties
+          storePassword=${KEYSTORE_PASSWORD}
+          keyPassword=${KEY_PASSWORD}
+          keyAlias=${KEY_ALIAS}
+          storeFile=upload-keystore.jks
+          EOF
+          if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '\r\n' | base64 --decode > apps/mobile/android/app/google-services.json
+          fi
+
+      - name: Install Dart & Flutter dependencies
+        working-directory: apps/mobile
+        run: flutter pub get
+
+      - name: Build hardened split-per-ABI release APKs
+        working-directory: apps/mobile
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          BUILD_NUMBER: ${{ steps.version.outputs.build_number }}
+        run: |
+          flutter build apk \
+            --release \
+            --split-per-abi \
+            --obfuscate \
+            --split-debug-info=build/debug-info \
+            --no-tree-shake-icons \
+            --build-name="$VERSION_NAME" \
+            --build-number="$BUILD_NUMBER"
+
+      - name: Package split APKs, compute SHA-256, and update version.json
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          BUILD_NUMBER: ${{ steps.version.outputs.build_number }}
+          TAG: ${{ steps.version.outputs.tag }}
+          RELEASED_AT: ${{ steps.version.outputs.released_at }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          import shutil
+          import urllib.parse
+
+          version_name = os.environ["VERSION_NAME"]
+          build_number = int(os.environ["BUILD_NUMBER"])
+          tag = os.environ["TAG"]
+          released_at = os.environ["RELEASED_AT"]
+          repo = os.environ["REPO"]
+
+          apk_dir = "apps/mobile/build/app/outputs/flutter-apk"
+          out_dir = "release_assets"
+          os.makedirs(out_dir, exist_ok=True)
+
+          abis = ["arm64-v8a", "armeabi-v7a", "x86_64"]
+          apks_manifest = {}
+          encoded_tag = urllib.parse.quote(tag, safe="")
+
+          for abi in abis:
+              src = os.path.join(apk_dir, f"app-{abi}-release.apk")
+              if not os.path.isfile(src):
+                  raise FileNotFoundError(f"Expected split APK not found: {src}")
+
+              dst_name = f"Talachabi-v{version_name}-b{build_number}-{abi}.apk"
+              dst = os.path.join(out_dir, dst_name)
+              shutil.copy2(src, dst)
+
+              sha = hashlib.sha256()
+              with open(dst, "rb") as f:
+                  for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                      sha.update(chunk)
+              digest = sha.hexdigest()
+              size_mb = round(os.path.getsize(dst) / (1024 * 1024), 2)
+
+              apks_manifest[abi] = {
+                  "url": f"https://github.com/{repo}/releases/download/{encoded_tag}/{dst_name}",
+                  "sha256": digest,
+                  "size_mb": size_mb,
+              }
+
+          with open("release_changelog.json", "r", encoding="utf-8") as f:
+              changelog = json.load(f)
+
+          manifest = {
+              "latest_version": version_name,
+              "latest_version_code": build_number,
+              "min_supported_version_code": build_number,
+              "mandatory": True,
+              "released_at": released_at,
+              "changelog": changelog,
+              "apks": apks_manifest,
+          }
+
+          with open("version.json", "w", encoding="utf-8") as f:
+              json.dump(manifest, f, ensure_ascii=False, indent=2)
+              f.write("\n")
+
+          # Append SHA-256 table to GitHub Release notes for transparent verification.
+          with open("release_notes.md", "a", encoding="utf-8") as f:
+              f.write("### SHA-256 Checksums\n")
+              for abi, info in apks_manifest.items():
+                  f.write(f"- `{abi}` ({info['size_mb']} MB): `{info['sha256']}`\n")
+          PY
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          BUILD_NUMBER: ${{ steps.version.outputs.build_number }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          gh release create "$TAG" \
+            release_assets/*.apk \
+            --title "Talachabi v${VERSION_NAME} (Build ${BUILD_NUMBER})" \
+            --notes-file release_notes.md \
+            --latest
+          rm -rf release_assets release_changelog.json release_notes.md
+
+      - name: Sync version.json and pubspec.yaml back to main
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          BUILD_NUMBER: ${{ steps.version.outputs.build_number }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+
+          version_name = os.environ["VERSION_NAME"]
+          build_number = os.environ["BUILD_NUMBER"]
+          pubspec_path = "apps/mobile/pubspec.yaml"
+
+          with open(pubspec_path, "r", encoding="utf-8") as f:
+              content = f.read()
+
+          updated, count = re.subn(
+              r"^version:\s*[^\r\n]+$",
+              f"version: {version_name}+{build_number}",
+              content,
+              count=1,
+              flags=re.MULTILINE,
+          )
+          if count != 1:
+              raise RuntimeError("Failed to update version field in apps/mobile/pubspec.yaml")
+
+          with open(pubspec_path, "w", encoding="utf-8") as f:
+              f.write(updated)
+          PY
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add version.json apps/mobile/pubspec.yaml
+          git commit -m "chore(release): publish v${VERSION_NAME}+${BUILD_NUMBER} [skip ci]"
+          git pull --rebase origin main
+          git push origin main
+
+      - name: Anti-reverse-engineering & ephemeral secret cleanup
+        if: always()
+        run: |
+          rm -rf \
+            apps/mobile/android/app/upload-keystore.jks \
+            apps/mobile/android/key.properties \
+            apps/mobile/android/app/google-services.json \
+            apps/mobile/build/debug-info \
+            apps/mobile/build/app/outputs/mapping \
+            release_assets \
+            release_changelog.json \
+            release_notes.md

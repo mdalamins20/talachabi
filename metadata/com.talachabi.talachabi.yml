@@ -1,0 +1,51 @@
+# F-Droid Metadata Recipe for Talachabi (Phase 7)
+# Submit to fdroiddata: metadata/com.talachabi.talachabi.yml
+Categories:
+  - Security
+License: AGPL-3.0-only
+AuthorName: Muhammad Al-amin
+AuthorWebSite: https://github.com/mdalamins20
+SourceCode: https://github.com/mdalamins20/talachabi
+IssueTracker: https://github.com/mdalamins20/talachabi/issues
+Changelog: https://github.com/mdalamins20/talachabi/blob/main/CHANGELOG.md
+
+AutoName: Talachabi
+Summary: Zero-knowledge, open-source password manager (EN & বাংলা)
+
+Description: |-
+  Talachabi (তালাচাবি) is a free, open-source, zero-knowledge password manager.
+  Your passwords. Only yours.
+
+  * Zero-knowledge encryption exclusively via libsodium (Argon2id + XChaCha20-Poly1305 AEAD).
+  * No developer servers, no analytics, no telemetry, no crash reporters, no ads.
+  * Offline-first encrypted vault with optional Google Drive appDataFolder sync.
+  * Accessibility-free Android AutofillService with inline keyboard suggestions.
+  * Built-in RFC 6238 TOTP authenticator with live countdown ring.
+  * Opt-in HIBP k-anonymity breach check (off by default; sends only 5-char SHA-1 prefix).
+  * Full English and natural Bengali (বাংলা) interface with offline bundled fonts.
+  * Import from Bitwarden, Chrome, LastPass, and 1Password; export encrypted JSON or CSV.
+
+RepoType: git
+Repo: https://github.com/mdalamins20/talachabi.git
+
+Builds:
+  - versionName: 1.0.0
+    versionCode: 8
+    commit: v1.0.0
+    subdir: apps/mobile
+    output: build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+    srclibs:
+      - flutter@stable
+    rm:
+      - apps/extension
+    prebuild:
+      - $$flutter$$/bin/flutter config --no-analytics
+      - $$flutter$$/bin/flutter pub get --enforce-lockfile
+      - $$flutter$$/bin/flutter gen-l10n
+    build:
+      - $$flutter$$/bin/flutter build apk --release --split-per-abi --target-platform=android-arm64 --obfuscate --split-debug-info=build/debug-symbols
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags
+CurrentVersion: 1.0.0
+CurrentVersionCode: 8

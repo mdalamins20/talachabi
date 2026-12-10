@@ -1,0 +1,16 @@
+name: vault_model
+description: Versioned encrypted VaultEnvelope, decrypted item models, and deterministic conflict merge engine for Talachabi.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.5.0
+
+dependencies:
+  crypto: ^3.0.6
+  meta: ^1.15.0
+  uuid: ^4.5.1
+
+dev_dependencies:
+  lints: ^5.0.0
+  test: ^1.25.0
