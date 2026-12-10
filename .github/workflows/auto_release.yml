@@ -366,12 +366,25 @@ jobs:
           CMAKE_POLICY_VERSION_MINIMUM: '3.5'
           VERSION_NAME: ${{ needs.prepare.outputs.version_name }}
           BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
+          TALACHABI_GOOGLE_DESKTOP_CLIENT_ID: ${{ secrets.TALACHABI_GOOGLE_DESKTOP_CLIENT_ID }}
+          TALACHABI_GOOGLE_DESKTOP_CLIENT_SECRET: ${{ secrets.TALACHABI_GOOGLE_DESKTOP_CLIENT_SECRET }}
         run: |
           # Prevent PowerShell 7 PSModulePath from breaking Windows PowerShell 5.1 Expand-Archive in sodium_libs CMake.
           $env:PSModulePath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\Modules"
           flutter pub get
           flutter gen-l10n
-          flutter build windows --release --build-name="$env:VERSION_NAME" --build-number="$env:BUILD_NUMBER"
+          $buildArgs = @(
+            'build', 'windows', '--release',
+            "--build-name=$($env:VERSION_NAME)",
+            "--build-number=$($env:BUILD_NUMBER)"
+          )
+          if (-not [string]::IsNullOrWhiteSpace($env:TALACHABI_GOOGLE_DESKTOP_CLIENT_ID)) {
+            $buildArgs += "--dart-define=TALACHABI_GOOGLE_DESKTOP_CLIENT_ID=$($env:TALACHABI_GOOGLE_DESKTOP_CLIENT_ID)"
+          }
+          if (-not [string]::IsNullOrWhiteSpace($env:TALACHABI_GOOGLE_DESKTOP_CLIENT_SECRET)) {
+            $buildArgs += "--dart-define=TALACHABI_GOOGLE_DESKTOP_CLIENT_SECRET=$($env:TALACHABI_GOOGLE_DESKTOP_CLIENT_SECRET)"
+          }
+          & flutter @buildArgs
 
       - name: Package Windows ZIP
         env:
@@ -411,10 +424,15 @@ jobs:
         env:
           VERSION_NAME: ${{ needs.prepare.outputs.version_name }}
           BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
+          TALACHABI_GOOGLE_DESKTOP_CLIENT_ID: ${{ secrets.TALACHABI_GOOGLE_DESKTOP_CLIENT_ID }}
+          TALACHABI_GOOGLE_DESKTOP_CLIENT_SECRET: ${{ secrets.TALACHABI_GOOGLE_DESKTOP_CLIENT_SECRET }}
         run: |
           flutter pub get
           flutter gen-l10n
-          flutter build linux --release --build-name="$VERSION_NAME" --build-number="$BUILD_NUMBER"
+          DART_DEFINES=()
+          [ -n "$TALACHABI_GOOGLE_DESKTOP_CLIENT_ID" ] && DART_DEFINES+=(--dart-define="TALACHABI_GOOGLE_DESKTOP_CLIENT_ID=${TALACHABI_GOOGLE_DESKTOP_CLIENT_ID}")
+          [ -n "$TALACHABI_GOOGLE_DESKTOP_CLIENT_SECRET" ] && DART_DEFINES+=(--dart-define="TALACHABI_GOOGLE_DESKTOP_CLIENT_SECRET=${TALACHABI_GOOGLE_DESKTOP_CLIENT_SECRET}")
+          flutter build linux --release --build-name="$VERSION_NAME" --build-number="$BUILD_NUMBER" "${DART_DEFINES[@]}"
 
       - name: Package Linux tar.gz
         env:
@@ -450,10 +468,15 @@ jobs:
         env:
           VERSION_NAME: ${{ needs.prepare.outputs.version_name }}
           BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
+          TALACHABI_GOOGLE_DESKTOP_CLIENT_ID: ${{ secrets.TALACHABI_GOOGLE_DESKTOP_CLIENT_ID }}
+          TALACHABI_GOOGLE_DESKTOP_CLIENT_SECRET: ${{ secrets.TALACHABI_GOOGLE_DESKTOP_CLIENT_SECRET }}
         run: |
           flutter pub get
           flutter gen-l10n
-          flutter build macos --release --build-name="$VERSION_NAME" --build-number="$BUILD_NUMBER"
+          DART_DEFINES=()
+          [ -n "$TALACHABI_GOOGLE_DESKTOP_CLIENT_ID" ] && DART_DEFINES+=(--dart-define="TALACHABI_GOOGLE_DESKTOP_CLIENT_ID=${TALACHABI_GOOGLE_DESKTOP_CLIENT_ID}")
+          [ -n "$TALACHABI_GOOGLE_DESKTOP_CLIENT_SECRET" ] && DART_DEFINES+=(--dart-define="TALACHABI_GOOGLE_DESKTOP_CLIENT_SECRET=${TALACHABI_GOOGLE_DESKTOP_CLIENT_SECRET}")
+          flutter build macos --release --build-name="$VERSION_NAME" --build-number="$BUILD_NUMBER" "${DART_DEFINES[@]}"
 
       - name: Package macOS app ZIP
         env:
