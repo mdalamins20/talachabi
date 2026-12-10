@@ -40,3 +40,6 @@
 -keep class com.google.android.gms.auth.** { *; }
 -dontwarn com.google.android.gms.**
 -dontwarn com.google.firebase.**
+
+# Silence R8 missing-class errors for unused Flutter Play Store deferred-component stubs
+-dontwarn com.google.android.play.core.**

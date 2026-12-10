@@ -1,4 +1,4 @@
-name: Talachabi Android Auto Release
+name: Talachabi Multi-Platform Auto Release
 
 on:
   push:
@@ -27,50 +27,24 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build-and-release:
-    name: Build Split APKs & Publish GitHub Release
+  prepare:
+    name: Compute Version & Changelog
     runs-on: ubuntu-latest
     # Double anti-loop guard: never re-trigger on automated release commits.
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (!contains(github.event.head_commit.message, '[skip ci]') &&
        !startsWith(github.event.head_commit.message, 'chore(release):'))
-
+    outputs:
+      version_name: ${{ steps.version.outputs.version_name }}
+      build_number: ${{ steps.version.outputs.build_number }}
+      tag: ${{ steps.version.outputs.tag }}
+      released_at: ${{ steps.version.outputs.released_at }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-
-      - name: Set up Java 17 (Temurin)
-        uses: actions/setup-java@v5
-        with:
-          distribution: 'temurin'
-          java-version: '17'
-
-      - name: Set up Flutter (pinned to local SDK 3.44.8)
-        uses: subosito/flutter-action@v2
-        with:
-          flutter-version: '3.44.8'
-          channel: 'stable'
-          cache: true
-
-      - name: Validate required signing secrets
-        env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: |
-          missing=()
-          [ -z "$KEYSTORE_BASE64" ] && missing+=("KEYSTORE_BASE64")
-          [ -z "$KEYSTORE_PASSWORD" ] && missing+=("KEYSTORE_PASSWORD")
-          [ -z "$KEY_ALIAS" ] && missing+=("KEY_ALIAS")
-          [ -z "$KEY_PASSWORD" ] && missing+=("KEY_PASSWORD")
-          if [ ${#missing[@]} -ne 0 ]; then
-            echo "::error::Missing required GitHub Actions signing secrets: ${missing[*]}. Add them under Settings -> Secrets and variables -> Actions."
-            exit 1
-          fi
 
       - name: Compute CalVer version (UTC+6) and next build number
         id: version
@@ -195,9 +169,10 @@ jobs:
                   break
 
           if not items:
-              items = ["🔒 Security hardening and stability improvements"]
+              items = ["🔒 Security hardening and cross-platform stability improvements"]
 
-          with open("release_changelog.json", "w", encoding="utf-8") as f:
+          os.makedirs("release_meta", exist_ok=True)
+          with open("release_meta/release_changelog.json", "w", encoding="utf-8") as f:
               json.dump(items, f, ensure_ascii=False, indent=2)
 
           version_name = os.environ["VERSION_NAME"]
@@ -212,13 +187,57 @@ jobs:
               "",
               "### Security & Verification",
               "- Zero-knowledge, XChaCha20-Poly1305, Argon2id, open source.",
-              "- All split APKs are R8-hardened, obfuscated, and verified in-app via strict SHA-256 checksums.",
+              "- Android split APKs are R8-hardened, obfuscated, and verified in-app via strict SHA-256 checksums.",
               f"- Release tag: `{tag}`",
               "",
           ]
-          with open("release_notes.md", "w", encoding="utf-8") as f:
+          with open("release_meta/release_notes.md", "w", encoding="utf-8") as f:
               f.write("\n".join(md_lines))
           PY
+
+      - name: Upload release metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-meta
+          path: release_meta/
+          retention-days: 1
+
+  build-android:
+    name: Build Android Split APKs
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java 17 (Temurin)
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Flutter (3.44.8)
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.8'
+          channel: 'stable'
+          cache: true
+
+      - name: Validate required signing secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          missing=()
+          [ -z "$KEYSTORE_BASE64" ] && missing+=("KEYSTORE_BASE64")
+          [ -z "$KEYSTORE_PASSWORD" ] && missing+=("KEYSTORE_PASSWORD")
+          [ -z "$KEY_ALIAS" ] && missing+=("KEY_ALIAS")
+          [ -z "$KEY_PASSWORD" ] && missing+=("KEY_PASSWORD")
+          if [ ${#missing[@]} -ne 0 ]; then
+            echo "::error::Missing required GitHub Actions signing secrets: ${missing[*]}."
+            exit 1
+          fi
 
       - name: Configure ephemeral release signing
         env:
@@ -239,18 +258,14 @@ jobs:
             printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '\r\n' | base64 --decode > apps/mobile/android/app/google-services.json
           fi
 
-      - name: Install Dart & Flutter dependencies
-        working-directory: apps/mobile
-        run: |
-          flutter pub get
-          flutter gen-l10n
-
       - name: Build hardened split-per-ABI release APKs
         working-directory: apps/mobile
         env:
-          VERSION_NAME: ${{ steps.version.outputs.version_name }}
-          BUILD_NUMBER: ${{ steps.version.outputs.build_number }}
+          VERSION_NAME: ${{ needs.prepare.outputs.version_name }}
+          BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
         run: |
+          flutter pub get
+          flutter gen-l10n
           flutter build apk \
             --release \
             --split-per-abi \
@@ -260,15 +275,265 @@ jobs:
             --build-name="$VERSION_NAME" \
             --build-number="$BUILD_NUMBER"
 
-      - name: Package split APKs, compute SHA-256, and update version.json
+      - name: Stage renamed split APKs (excluding debug-info/mapping)
         env:
-          VERSION_NAME: ${{ steps.version.outputs.version_name }}
-          BUILD_NUMBER: ${{ steps.version.outputs.build_number }}
-          TAG: ${{ steps.version.outputs.tag }}
-          RELEASED_AT: ${{ steps.version.outputs.released_at }}
+          VERSION_NAME: ${{ needs.prepare.outputs.version_name }}
+          BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
+        run: |
+          mkdir -p out_android
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            cp "apps/mobile/build/app/outputs/flutter-apk/app-${abi}-release.apk" \
+               "out_android/Talachabi-v${VERSION_NAME}-b${BUILD_NUMBER}-${abi}.apk"
+          done
+
+      - name: Upload Android APKs to publish job
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-android
+          path: out_android/*.apk
+          retention-days: 1
+
+      - name: Anti-reverse-engineering & ephemeral secret cleanup
+        if: always()
+        run: |
+          rm -rf \
+            apps/mobile/android/app/upload-keystore.jks \
+            apps/mobile/android/key.properties \
+            apps/mobile/android/app/google-services.json \
+            apps/mobile/build/debug-info \
+            apps/mobile/build/app/outputs/mapping \
+            out_android
+
+  build-extension:
+    name: Build Chrome MV3 Extension
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: apps/extension/package-lock.json
+
+      - name: Test & build Chrome MV3 extension
+        working-directory: apps/extension
+        run: |
+          npm ci
+          npm test
+          npm run build
+
+      - name: Package Chrome extension ZIP
+        env:
+          VERSION_NAME: ${{ needs.prepare.outputs.version_name }}
+          BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
+        run: |
+          mkdir -p out_extension
+          (cd apps/extension/dist && zip -r "../../../out_extension/Talachabi-v${VERSION_NAME}-b${BUILD_NUMBER}-chrome-extension.zip" .)
+
+      - name: Upload Extension ZIP to publish job
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-extension
+          path: out_extension/*.zip
+          retention-days: 1
+
+  build-windows:
+    name: Build Windows Desktop (x64)
+    needs: prepare
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.8'
+          channel: 'stable'
+          cache: true
+
+      - name: Build Windows release
+        working-directory: apps/mobile
+        env:
+          CMAKE_POLICY_VERSION_MINIMUM: '3.5'
+          VERSION_NAME: ${{ needs.prepare.outputs.version_name }}
+          BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
+        run: |
+          flutter pub get
+          flutter gen-l10n
+          flutter build windows --release --build-name="$env:VERSION_NAME" --build-number="$env:BUILD_NUMBER"
+
+      - name: Package Windows ZIP
+        env:
+          VERSION_NAME: ${{ needs.prepare.outputs.version_name }}
+          BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
+        run: |
+          New-Item -ItemType Directory -Force -Path out_windows | Out-Null
+          Compress-Archive -Path "apps/mobile/build/windows/x64/runner/Release/*" -DestinationPath "out_windows/Talachabi-v$($env:VERSION_NAME)-b$($env:BUILD_NUMBER)-windows-x64.zip" -Force
+
+      - name: Upload Windows ZIP to publish job
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: out_windows/*.zip
+          retention-days: 1
+
+  build-linux:
+    name: Build Linux Desktop (x64)
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux desktop dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libsecret-1-dev libjsoncpp-dev libsodium23 libsodium-dev
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.8'
+          channel: 'stable'
+          cache: true
+
+      - name: Build Linux release
+        working-directory: apps/mobile
+        env:
+          VERSION_NAME: ${{ needs.prepare.outputs.version_name }}
+          BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
+        run: |
+          flutter pub get
+          flutter gen-l10n
+          flutter build linux --release --build-name="$VERSION_NAME" --build-number="$BUILD_NUMBER"
+
+      - name: Package Linux tar.gz
+        env:
+          VERSION_NAME: ${{ needs.prepare.outputs.version_name }}
+          BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
+        run: |
+          mkdir -p out_linux
+          tar -czf "out_linux/Talachabi-v${VERSION_NAME}-b${BUILD_NUMBER}-linux-x64.tar.gz" \
+            -C apps/mobile/build/linux/x64/release/bundle .
+
+      - name: Upload Linux archive to publish job
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: out_linux/*.tar.gz
+          retention-days: 1
+
+  build-macos:
+    name: Build macOS Desktop
+    needs: prepare
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.8'
+          channel: 'stable'
+          cache: true
+
+      - name: Build macOS release
+        working-directory: apps/mobile
+        env:
+          VERSION_NAME: ${{ needs.prepare.outputs.version_name }}
+          BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
+        run: |
+          flutter pub get
+          flutter gen-l10n
+          flutter build macos --release --build-name="$VERSION_NAME" --build-number="$BUILD_NUMBER"
+
+      - name: Package macOS app ZIP
+        env:
+          VERSION_NAME: ${{ needs.prepare.outputs.version_name }}
+          BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
+        run: |
+          mkdir -p out_macos
+          APP_PATH=$(find apps/mobile/build/macos/Build/Products/Release -maxdepth 1 -name "*.app" | head -n 1)
+          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" \
+            "out_macos/Talachabi-v${VERSION_NAME}-b${BUILD_NUMBER}-macos.zip"
+
+      - name: Upload macOS ZIP to publish job
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: out_macos/*.zip
+          retention-days: 1
+
+  build-ios:
+    name: Build iOS Unsigned IPA
+    needs: prepare
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.8'
+          channel: 'stable'
+          cache: true
+
+      - name: Build iOS release (unsigned)
+        working-directory: apps/mobile
+        env:
+          VERSION_NAME: ${{ needs.prepare.outputs.version_name }}
+          BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
+        run: |
+          flutter pub get
+          flutter gen-l10n
+          flutter build ios --release --no-codesign --build-name="$VERSION_NAME" --build-number="$BUILD_NUMBER"
+
+      - name: Package unsigned IPA
+        env:
+          VERSION_NAME: ${{ needs.prepare.outputs.version_name }}
+          BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
+        run: |
+          mkdir -p out_ios/Payload
+          cp -R apps/mobile/build/ios/iphoneos/Runner.app out_ios/Payload/Runner.app
+          (cd out_ios && zip -r "Talachabi-v${VERSION_NAME}-b${BUILD_NUMBER}-ios-unsigned.ipa" Payload)
+          rm -rf out_ios/Payload
+
+      - name: Upload iOS IPA to publish job
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-ios
+          path: out_ios/*.ipa
+          retention-days: 1
+
+  publish:
+    name: Publish GitHub Release & Update version.json
+    needs:
+      - prepare
+      - build-android
+      - build-extension
+      - build-windows
+      - build-linux
+      - build-macos
+      - build-ios
+    if: always() && needs.prepare.result == 'success' && needs.build-android.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download built release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: downloaded_artifacts
+
+      - name: Assemble release assets, compute SHA-256, and update version.json
+        env:
+          VERSION_NAME: ${{ needs.prepare.outputs.version_name }}
+          BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          RELEASED_AT: ${{ needs.prepare.outputs.released_at }}
           REPO: ${{ github.repository }}
         run: |
           python3 - <<'PY'
+          import glob
           import hashlib
           import json
           import os
@@ -280,39 +545,64 @@ jobs:
           tag = os.environ["TAG"]
           released_at = os.environ["RELEASED_AT"]
           repo = os.environ["REPO"]
+          encoded_tag = urllib.parse.quote(tag, safe="")
 
-          apk_dir = "apps/mobile/build/app/outputs/flutter-apk"
           out_dir = "release_assets"
           os.makedirs(out_dir, exist_ok=True)
 
-          abis = ["arm64-v8a", "armeabi-v7a", "x86_64"]
-          apks_manifest = {}
-          encoded_tag = urllib.parse.quote(tag, safe="")
-
-          for abi in abis:
-              src = os.path.join(apk_dir, f"app-{abi}-release.apk")
-              if not os.path.isfile(src):
-                  raise FileNotFoundError(f"Expected split APK not found: {src}")
-
-              dst_name = f"Talachabi-v{version_name}-b{build_number}-{abi}.apk"
-              dst = os.path.join(out_dir, dst_name)
-              shutil.copy2(src, dst)
-
+          def file_info(filepath):
+              fname = os.path.basename(filepath)
               sha = hashlib.sha256()
-              with open(dst, "rb") as f:
+              with open(filepath, "rb") as f:
                   for chunk in iter(lambda: f.read(1024 * 1024), b""):
                       sha.update(chunk)
-              digest = sha.hexdigest()
-              size_mb = round(os.path.getsize(dst) / (1024 * 1024), 2)
-
-              apks_manifest[abi] = {
-                  "url": f"https://github.com/{repo}/releases/download/{encoded_tag}/{dst_name}",
-                  "sha256": digest,
-                  "size_mb": size_mb,
+              return {
+                  "filename": fname,
+                  "url": f"https://github.com/{repo}/releases/download/{encoded_tag}/{fname}",
+                  "sha256": sha.hexdigest(),
+                  "size_mb": round(os.path.getsize(filepath) / (1024 * 1024), 2),
               }
 
-          with open("release_changelog.json", "r", encoding="utf-8") as f:
+          apks_manifest = {}
+          downloads_manifest = {}
+
+          for artifact_file in sorted(glob.glob("downloaded_artifacts/release-*/*")):
+              if not os.path.isfile(artifact_file):
+                  continue
+              folder = os.path.basename(os.path.dirname(artifact_file))
+              if folder == "release-meta":
+                  continue
+              fname = os.path.basename(artifact_file)
+              dst = os.path.join(out_dir, fname)
+              shutil.copy2(artifact_file, dst)
+              info = file_info(dst)
+
+              if folder == "release-android":
+                  for abi in ("arm64-v8a", "armeabi-v7a", "x86_64"):
+                      if fname.endswith(f"-{abi}.apk"):
+                          apks_manifest[abi] = {
+                              "url": info["url"],
+                              "sha256": info["sha256"],
+                              "size_mb": info["size_mb"],
+                          }
+              elif folder == "release-windows":
+                  downloads_manifest["windows"] = info
+              elif folder == "release-linux":
+                  downloads_manifest["linux"] = info
+              elif folder == "release-macos":
+                  downloads_manifest["macos"] = info
+              elif folder == "release-ios":
+                  downloads_manifest["ios"] = info
+              elif folder == "release-extension":
+                  downloads_manifest["extension"] = info
+
+          if not apks_manifest:
+              raise RuntimeError("No Android APKs found to publish.")
+
+          with open("downloaded_artifacts/release-meta/release_changelog.json", "r", encoding="utf-8") as f:
               changelog = json.load(f)
+
+          shutil.copy2("downloaded_artifacts/release-meta/release_notes.md", "release_notes.md")
 
           manifest = {
               "latest_version": version_name,
@@ -320,39 +610,51 @@ jobs:
               "min_supported_version_code": build_number,
               "mandatory": True,
               "released_at": released_at,
+              "release_url": f"https://github.com/{repo}/releases/tag/{encoded_tag}",
               "changelog": changelog,
               "apks": apks_manifest,
+              "downloads": downloads_manifest,
           }
 
           with open("version.json", "w", encoding="utf-8") as f:
               json.dump(manifest, f, ensure_ascii=False, indent=2)
               f.write("\n")
 
-          # Append SHA-256 table to GitHub Release notes for transparent verification.
           with open("release_notes.md", "a", encoding="utf-8") as f:
               f.write("### SHA-256 Checksums\n")
               for abi, info in apks_manifest.items():
-                  f.write(f"- `{abi}` ({info['size_mb']} MB): `{info['sha256']}`\n")
+                  f.write(f"- **Android (`{abi}`)** ({info['size_mb']} MB): `{info['sha256']}`\n")
+              platform_labels = {
+                  "windows": "Windows (x64 ZIP)",
+                  "linux": "Linux (x64 tar.gz)",
+                  "macos": "macOS (App ZIP)",
+                  "ios": "iOS (Unsigned IPA)",
+                  "extension": "Chrome / Edge / Brave Extension (MV3 ZIP)",
+              }
+              for key, label in platform_labels.items():
+                  if key in downloads_manifest:
+                      info = downloads_manifest[key]
+                      f.write(f"- **{label}** ({info['size_mb']} MB): `{info['sha256']}`\n")
           PY
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION_NAME: ${{ steps.version.outputs.version_name }}
-          BUILD_NUMBER: ${{ steps.version.outputs.build_number }}
-          TAG: ${{ steps.version.outputs.tag }}
+          VERSION_NAME: ${{ needs.prepare.outputs.version_name }}
+          BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
+          TAG: ${{ needs.prepare.outputs.tag }}
         run: |
           gh release create "$TAG" \
-            release_assets/*.apk \
+            release_assets/* \
             --title "Talachabi v${VERSION_NAME} (Build ${BUILD_NUMBER})" \
             --notes-file release_notes.md \
             --latest
-          rm -rf release_assets release_changelog.json release_notes.md
+          rm -rf downloaded_artifacts release_assets release_notes.md
 
       - name: Sync version.json and pubspec.yaml back to main
         env:
-          VERSION_NAME: ${{ steps.version.outputs.version_name }}
-          BUILD_NUMBER: ${{ steps.version.outputs.build_number }}
+          VERSION_NAME: ${{ needs.prepare.outputs.version_name }}
+          BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
         run: |
           python3 - <<'PY'
           import os
@@ -386,15 +688,6 @@ jobs:
           git pull --rebase origin main
           git push origin main
 
-      - name: Anti-reverse-engineering & ephemeral secret cleanup
+      - name: Final workspace cleanup
         if: always()
-        run: |
-          rm -rf \
-            apps/mobile/android/app/upload-keystore.jks \
-            apps/mobile/android/key.properties \
-            apps/mobile/android/app/google-services.json \
-            apps/mobile/build/debug-info \
-            apps/mobile/build/app/outputs/mapping \
-            release_assets \
-            release_changelog.json \
-            release_notes.md
+        run: rm -rf downloaded_artifacts release_assets release_notes.md

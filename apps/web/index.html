@@ -35,6 +35,10 @@
         </a>
 
         <nav class="nav-links" aria-label="Primary navigation">
+          <a href="#downloads">
+            <span data-i18n="en">Download</span>
+            <span data-i18n="bn">ডাউনলোড</span>
+          </a>
           <a href="#security">
             <span data-i18n="en">Security</span>
             <span data-i18n="bn">নিরাপত্তা</span>
@@ -42,10 +46,6 @@
           <a href="#features">
             <span data-i18n="en">Features</span>
             <span data-i18n="bn">ফিচারসমূহ</span>
-          </a>
-          <a href="#platforms">
-            <span data-i18n="en">Platforms</span>
-            <span data-i18n="bn">প্ল্যাটফর্ম</span>
           </a>
           <a href="/privacy">
             <span data-i18n="en">Privacy Policy</span>
@@ -93,13 +93,13 @@
             </p>
 
             <div class="hero-actions">
-              <a class="btn btn-primary" href="#platforms">
-                <span data-i18n="en">Explore Platforms</span>
-                <span data-i18n="bn">সব প্ল্যাটফর্ম দেখুন</span>
+              <a id="hero-download-btn" class="btn btn-primary" href="#downloads">
+                <span data-i18n="en">Download Latest Release</span>
+                <span data-i18n="bn">সর্বশেষ ভার্সন ডাউনলোড করুন</span>
               </a>
-              <a class="btn btn-outline" href="/privacy">
-                <span data-i18n="en">Read Privacy Policy</span>
-                <span data-i18n="bn">গোপনীয়তা নীতি পড়ুন</span>
+              <a class="btn btn-outline" href="https://github.com/mdalamins20/talachabi" target="_blank" rel="noopener noreferrer">
+                <span data-i18n="en">View Source on GitHub</span>
+                <span data-i18n="bn">GitHub-এ সোর্স কোড</span>
               </a>
             </div>
 
@@ -307,6 +307,75 @@
                 সাপোর্ট।
               </p>
             </article>
+          </div>
+        </div>
+      </section>
+
+      <section id="downloads" class="section">
+        <div class="container">
+          <div class="release-header">
+            <div class="section-head" style="margin-bottom: 0">
+              <div class="eyebrow">
+                <span data-i18n="en">Live GitHub Releases · Auto-Updated</span>
+                <span data-i18n="bn">লাইভ GitHub রিলিজ · অটো-আপডেটেড</span>
+              </div>
+              <h2>
+                <span data-i18n="en">Download Talachabi for every device.</span>
+                <span data-i18n="bn">প্রতিটি ডিভাইসের জন্য তালাচাবি ডাউনলোড করুন।</span>
+              </h2>
+              <p class="section-desc">
+                <span data-i18n="en">
+                  Every build is compiled openly on GitHub Actions with SHA-256 verification and
+                  synced automatically to this page.
+                </span>
+                <span data-i18n="bn">
+                  প্রতিটি বিল্ড GitHub Actions-এ ওপেনলি তৈরি হয়ে SHA-256 ভেরিফিকেশনসহ স্বয়ংক্রিয়ভাবে
+                  এই পেজে যুক্ত হয়।
+                </span>
+              </p>
+            </div>
+
+            <div class="release-meta-box" id="release-meta-box">
+              <div class="release-pill-row">
+                <span class="release-ver-pill mono" id="live-version-badge">v1.0.0 · Build 8</span>
+                <span class="release-verified-chip">
+                  <span class="dot" aria-hidden="true"></span>
+                  SHA-256
+                </span>
+              </div>
+              <div class="release-date" id="live-release-date">
+                <span data-i18n="en">Checking latest release...</span>
+                <span data-i18n="bn">সর্বশেষ রিলিজ যাচাই করা হচ্ছে...</span>
+              </div>
+              <a
+                id="live-github-release-link"
+                class="release-gh-link"
+                href="https://github.com/mdalamins20/talachabi/releases"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <span data-i18n="en">All GitHub Releases →</span>
+                <span data-i18n="bn">সব GitHub রিলিজ দেখুন →</span>
+              </a>
+            </div>
+          </div>
+
+          <div class="whats-new-card" id="whats-new-card">
+            <div class="whats-new-head">
+              <strong data-i18n="en">What's New in This Release</strong>
+              <strong data-i18n="bn">এই ভার্সনে নতুন কী এসেছে</strong>
+              <span class="vault-chip mono" id="whats-new-tag">Latest</span>
+            </div>
+            <ul class="whats-new-list" id="live-changelog-list">
+              <li>
+                <span data-i18n="en">Loading release notes from GitHub...</span>
+                <span data-i18n="bn">GitHub থেকে রিলিজ নোট লোড হচ্ছে...</span>
+              </li>
+            </ul>
+          </div>
+
+          <div class="download-grid" id="live-download-grid">
+            <!-- Populated live from version.json by site.js -->
           </div>
         </div>
       </section>
