@@ -346,6 +346,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Ensure unzip is available for Flutter setup
+        run: |
+          if (Test-Path "C:\Program Files\Git\usr\bin\unzip.exe") {
+            Add-Content -Path $env:GITHUB_PATH -Value "C:\Program Files\Git\usr\bin"
+          } elseif (-not (Get-Command unzip -ErrorAction SilentlyContinue)) {
+            choco install unzip -y --no-progress
+          }
+
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.44.8'
@@ -359,6 +367,8 @@ jobs:
           VERSION_NAME: ${{ needs.prepare.outputs.version_name }}
           BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
         run: |
+          # Prevent PowerShell 7 PSModulePath from breaking Windows PowerShell 5.1 Expand-Archive in sodium_libs CMake.
+          $env:PSModulePath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\Modules"
           flutter pub get
           flutter gen-l10n
           flutter build windows --release --build-name="$env:VERSION_NAME" --build-number="$env:BUILD_NUMBER"
