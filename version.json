@@ -1,42 +1,49 @@
 {
-  "latest_version": "2026.12.10",
-  "latest_version_code": 12,
-  "min_supported_version_code": 12,
+  "latest_version": "2026.12.12",
+  "latest_version_code": 13,
+  "min_supported_version_code": 13,
   "mandatory": true,
-  "released_at": "2026-12-10T21:45:48+06:00",
-  "release_url": "https://github.com/mdalamins20/talachabi/releases/tag/v2026.12.10%2B12",
+  "released_at": "2026-12-12T00:26:03+06:00",
+  "release_url": "https://github.com/mdalamins20/talachabi/releases/tag/v2026.12.12%2B13",
+  "web_app_url": "https://talachabi.web.app/app",
   "changelog": [
-    "🛠️ Inject Desktop Google OAuth dart-defines in Windows, Linux, and macOS releases"
+    "✨ Passwordless sealed autofill save, web vault, direct downloads & desktop installers"
   ],
   "apks": {
     "arm64-v8a": {
-      "url": "https://github.com/mdalamins20/talachabi/releases/download/v2026.12.10%2B12/Talachabi-v2026.12.10-b12-arm64-v8a.apk",
-      "sha256": "6642b25cd687b137c425fbadb9a7f7f5206328bee55b458fff9f3676adb16756",
+      "url": "https://github.com/mdalamins20/talachabi/releases/download/v2026.12.12%2B13/Talachabi-v2026.12.12-b13-arm64-v8a.apk",
+      "sha256": "c0f2be87fda83a503d5002bd9a338252bc0b8fd436a775e507110c07bf8688b8",
       "size_mb": 24.77
     },
     "armeabi-v7a": {
-      "url": "https://github.com/mdalamins20/talachabi/releases/download/v2026.12.10%2B12/Talachabi-v2026.12.10-b12-armeabi-v7a.apk",
-      "sha256": "86b3cf65647dcabf00fa3c2f1e9afa05fd0a04408a59994713d404c5477ac9d8",
-      "size_mb": 23.12
+      "url": "https://github.com/mdalamins20/talachabi/releases/download/v2026.12.12%2B13/Talachabi-v2026.12.12-b13-armeabi-v7a.apk",
+      "sha256": "ea2acbd93e1d12ba7186d1afe677d34c63a22b00e7f6cf3f6a3296ab64f417a0",
+      "size_mb": 23.17
     },
     "x86_64": {
-      "url": "https://github.com/mdalamins20/talachabi/releases/download/v2026.12.10%2B12/Talachabi-v2026.12.10-b12-x86_64.apk",
-      "sha256": "ac99ea2e2accd8ed2e1559f01d9be30122a4a3c13576905147129e58026d3749",
+      "url": "https://github.com/mdalamins20/talachabi/releases/download/v2026.12.12%2B13/Talachabi-v2026.12.12-b13-x86_64.apk",
+      "sha256": "99d33701a4e52e458564ac7bc1c37d9d2b1350f33a5dd9d0bf8d4093c3323f42",
       "size_mb": 26.26
     }
   },
   "downloads": {
     "extension": {
-      "filename": "Talachabi-v2026.12.10-b12-chrome-extension.zip",
-      "url": "https://github.com/mdalamins20/talachabi/releases/download/v2026.12.10%2B12/Talachabi-v2026.12.10-b12-chrome-extension.zip",
-      "sha256": "fed13e8a50151c8d1ac76348791707eaf8534a1468705c7bcb115ada5c5a3a3b",
+      "filename": "Talachabi-v2026.12.12-b13-chrome-extension.zip",
+      "url": "https://github.com/mdalamins20/talachabi/releases/download/v2026.12.12%2B13/Talachabi-v2026.12.12-b13-chrome-extension.zip",
+      "sha256": "90355544f1df93ab4e1903d56e25b5e2ab7053d43d2fd0b4cc60c3aa53095817",
       "size_mb": 1.17
     },
     "linux": {
-      "filename": "Talachabi-v2026.12.10-b12-linux-x64.tar.gz",
-      "url": "https://github.com/mdalamins20/talachabi/releases/download/v2026.12.10%2B12/Talachabi-v2026.12.10-b12-linux-x64.tar.gz",
-      "sha256": "3d8ff7c58617b58a802bce0967fae6ba36ccaea0b0036dd130887e723af068ed",
-      "size_mb": 17.65
+      "filename": "Talachabi-v2026.12.12-b13-linux-x64.deb",
+      "url": "https://github.com/mdalamins20/talachabi/releases/download/v2026.12.12%2B13/Talachabi-v2026.12.12-b13-linux-x64.deb",
+      "sha256": "080b919b8191398bcc3fe5886d9a386f1d0340c2797dc89541be7de07d6d314b",
+      "size_mb": 14.17
+    },
+    "windows": {
+      "filename": "Talachabi-v2026.12.12-b13-windows-x64-setup.exe",
+      "url": "https://github.com/mdalamins20/talachabi/releases/download/v2026.12.12%2B13/Talachabi-v2026.12.12-b13-windows-x64-setup.exe",
+      "sha256": "3701afea2c2e72af5088a85ebd35042813ed867b51d3e2649ade5942ff90b4d2",
+      "size_mb": 17.23
     }
   }
 }
