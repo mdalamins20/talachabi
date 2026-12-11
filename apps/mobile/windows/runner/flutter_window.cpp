@@ -101,6 +101,60 @@ bool ClearWindowsClipboardIfMatches(HWND hwnd, const std::string& expected) {
   return cleared;
 }
 
+constexpr wchar_t kWindowsRunKeyPath[] =
+    L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+constexpr wchar_t kWindowsRunValueName[] = L"Talachabi";
+
+bool IsWindowsAutoStartEnabled() {
+  HKEY hKey = nullptr;
+  if (::RegOpenKeyExW(HKEY_CURRENT_USER, kWindowsRunKeyPath, 0, KEY_READ,
+                      &hKey) != ERROR_SUCCESS) {
+    return false;
+  }
+  DWORD type = 0;
+  DWORD size = 0;
+  const LONG status = ::RegQueryValueExW(hKey, kWindowsRunValueName, nullptr,
+                                         &type, nullptr, &size);
+  ::RegCloseKey(hKey);
+  return status == ERROR_SUCCESS && type == REG_SZ && size > sizeof(wchar_t);
+}
+
+bool SetWindowsAutoStartEnabled(bool enabled) {
+  HKEY hKey = nullptr;
+  if (::RegCreateKeyExW(HKEY_CURRENT_USER, kWindowsRunKeyPath, 0, nullptr,
+                        REG_OPTION_NON_VOLATILE, KEY_SET_VALUE, nullptr, &hKey,
+                        nullptr) != ERROR_SUCCESS) {
+    return false;
+  }
+  bool ok = false;
+  if (enabled) {
+    wchar_t exePath[MAX_PATH] = {0};
+    DWORD len = ::GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+    if (len > 0 && len < MAX_PATH) {
+      std::wstring quoted = L"\"";
+      quoted.append(exePath, len);
+      quoted.append(L"\"");
+      const DWORD byteCount =
+          static_cast<DWORD>((quoted.size() + 1) * sizeof(wchar_t));
+      ok = ::RegSetValueExW(
+               hKey, kWindowsRunValueName, 0, REG_SZ,
+               reinterpret_cast<const BYTE*>(quoted.c_str()),
+               byteCount) == ERROR_SUCCESS;
+    }
+  } else {
+    const LONG res = ::RegDeleteValueW(hKey, kWindowsRunValueName);
+    ok = (res == ERROR_SUCCESS || res == ERROR_FILE_NOT_FOUND);
+  }
+  ::RegCloseKey(hKey);
+  return ok;
+}
+
+bool HasSuffixIgnoreCase(const std::wstring& str, const std::wstring& suffix) {
+  if (str.size() < suffix.size()) return false;
+  return ::_wcsicmp(str.c_str() + (str.size() - suffix.size()),
+                    suffix.c_str()) == 0;
+}
+
 }  // namespace
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
@@ -208,6 +262,50 @@ bool FlutterWindow::OnCreate() {
             std::wstring wideUrl = Utf8ToUtf16(url);
             HINSTANCE res = ::ShellExecuteW(GetHandle(), L"open", wideUrl.c_str(),
                                             nullptr, nullptr, SW_SHOWNORMAL);
+            bool ok = reinterpret_cast<intptr_t>(res) > 32;
+            result->Success(flutter::EncodableValue(ok));
+          } else {
+            result->Success(flutter::EncodableValue(false));
+          }
+          return;
+        }
+
+        if (method == "getAutoStartEnabled") {
+          result->Success(flutter::EncodableValue(IsWindowsAutoStartEnabled()));
+          return;
+        }
+
+        if (method == "setAutoStartEnabled") {
+          bool enabled = false;
+          if (args != nullptr) {
+            auto it = args->find(flutter::EncodableValue("enabled"));
+            if (it != args->end()) {
+              if (const auto* val = std::get_if<bool>(&it->second)) {
+                enabled = *val;
+              }
+            }
+          }
+          result->Success(
+              flutter::EncodableValue(SetWindowsAutoStartEnabled(enabled)));
+          return;
+        }
+
+        if (method == "launchInstaller") {
+          std::string filePath;
+          if (args != nullptr) {
+            auto it = args->find(flutter::EncodableValue("filePath"));
+            if (it != args->end()) {
+              if (const auto* val = std::get_if<std::string>(&it->second)) {
+                filePath = *val;
+              }
+            }
+          }
+          std::wstring widePath = Utf8ToUtf16(filePath);
+          if (!widePath.empty() && HasSuffixIgnoreCase(widePath, L".exe")) {
+            HINSTANCE res = ::ShellExecuteW(
+                GetHandle(), L"open", widePath.c_str(),
+                L"/CLOSEAPPLICATIONS /RESTARTAPPLICATIONS", nullptr,
+                SW_SHOWNORMAL);
             bool ok = reinterpret_cast<intptr_t>(res) > 32;
             result->Success(flutter::EncodableValue(ok));
           } else {

@@ -1,4 +1,7 @@
+import 'dart:io';
+
 import 'package:core_crypto/core_crypto.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -406,6 +409,10 @@ class SettingsScreen extends ConsumerWidget {
                           .read(autofillProvider.notifier)
                           .openAndroidAutofillSettings(),
                     ),
+                  ],
+                  if (!kIsWeb && Platform.isWindows) ...[
+                    const Divider(),
+                    const _WindowsAutoStartTile(),
                   ],
                   const Divider(),
                   ListTile(
@@ -1181,11 +1188,11 @@ class _AppUpdateSettingsTileState extends State<_AppUpdateSettingsTile> {
             ? 'ইন্টারনেট সংযোগ নেই। অনলাইনে এসে আবার চেষ্টা করুন।'
             : 'You appear to be offline. Reconnect and try again.',
         UpdateCheckStatus.noMatchingApk => isBn
-            ? 'আপনার ডিভাইসের আর্কিটেকচারের জন্য এখনো কোনো APK প্রকাশ হয়নি।'
-            : 'No compatible APK release is published for your device ABI yet.',
+            ? 'আপনার ডিভাইসের জন্য এখনো কোনো ইনস্টলার রিলিজ প্রকাশ হয়নি।'
+            : 'No compatible installer release is published for your platform yet.',
         UpdateCheckStatus.unsupportedPlatform => isBn
-            ? 'ইন-অ্যাপ APK আপডেট শুধুমাত্র অ্যান্ড্রয়েড ডিভাইসে সমর্থিত।'
-            : 'In-app APK updates are supported on Android devices.',
+            ? 'এই প্ল্যাটফর্মে ইন-অ্যাপ আপডেট সমর্থিত নয়।'
+            : 'In-app updates are not supported on this platform.',
         UpdateCheckStatus.updateAvailable =>
           isBn ? 'আপডেট পাওয়া গেছে।' : 'Update available.',
       };
@@ -1204,7 +1211,8 @@ class _AppUpdateSettingsTileState extends State<_AppUpdateSettingsTile> {
   Widget build(BuildContext context) {
     final c = context.tc;
     final isBn = Localizations.localeOf(context).languageCode == 'bn';
-    final versionLabel = _appInfo?.formattedLabel ?? 'v1.0.0 (Build 8)';
+    final versionLabel = _appInfo?.formattedLabel ??
+        'v${AppUpdateService.buildVersionName} (Build ${AppUpdateService.buildVersionCode})';
     final subtitleText = _checking
         ? (isBn ? 'আপডেট খোঁজা হচ্ছে...' : 'Checking for updates...')
         : (isBn
@@ -1228,6 +1236,62 @@ class _AppUpdateSettingsTileState extends State<_AppUpdateSettingsTile> {
       trailing: const Icon(LucideIcons.chevronRight, size: 18),
       enabled: !_checking,
       onTap: _checkForUpdates,
+    );
+  }
+}
+
+class _WindowsAutoStartTile extends StatefulWidget {
+  const _WindowsAutoStartTile();
+
+  @override
+  State<_WindowsAutoStartTile> createState() => _WindowsAutoStartTileState();
+}
+
+class _WindowsAutoStartTileState extends State<_WindowsAutoStartTile> {
+  bool _enabled = false;
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final enabled =
+        await AppUpdateService.instance.getWindowsAutoStartEnabled();
+    if (!mounted) return;
+    setState(() {
+      _enabled = enabled;
+      _loading = false;
+    });
+  }
+
+  Future<void> _toggle(bool next) async {
+    setState(() => _loading = true);
+    final ok =
+        await AppUpdateService.instance.setWindowsAutoStartEnabled(next);
+    if (!mounted) return;
+    setState(() {
+      if (ok) _enabled = next;
+      _loading = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isBn = Localizations.localeOf(context).languageCode == 'bn';
+    return SwitchListTile(
+      key: const Key('settings_windows_autostart_tile'),
+      secondary: const Icon(LucideIcons.power),
+      title: Text(isBn ? 'উইন্ডোজ চালু হলে অটো রান' : 'Launch on Windows startup'),
+      subtitle: Text(
+        isBn
+            ? 'কম্পিউটার চালু হলে তালাচাবি স্বয়ংক্রিয়ভাবে খুলবে'
+            : 'Start Talachabi automatically when you sign in to Windows',
+      ),
+      value: _enabled,
+      onChanged: _loading ? null : _toggle,
     );
   }
 }

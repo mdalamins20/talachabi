@@ -7,11 +7,14 @@ import {
   VAULT_VERSION,
   decryptItemJson,
   deriveKek,
+  derivePendingSaveKeypair,
   encodeRecoveryKey,
   encryptItemJson,
   fromBase64,
   getSodium,
+  sealPendingLoginJson,
   toBase64,
+  unsealPendingLoginJson,
   unwrapVaultKeyWithPassword,
   wrapVaultKeyWithPassword,
   wrapVaultKeyWithRecoveryKey,
@@ -34,6 +37,7 @@ import {
 } from '../vault/types';
 import type {
   ContentFillMessage,
+  PageAutofillStatus,
   PendingSaveCandidate,
   PopupStateSnapshot,
   RuntimeRequest,
@@ -41,13 +45,16 @@ import type {
 } from '../shared/messages';
 
 // STRICT STORAGE BOUNDARY (Spec Phase 4):
-// - chrome.storage.local holds ONLY encrypted VaultEnvelope, non-sensitive UI settings, and sync metadata.
+// - chrome.storage.local holds ONLY encrypted VaultEnvelope, non-sensitive UI settings,
+//   public sealing key (X25519 pubkey only), sealed-box pending login ciphertexts, and sync metadata.
 // - chrome.storage.session (RAM-only, TRUSTED_CONTEXTS) holds ONLY active session VK while unlocked
 //   and ephemeral pending save prompt. NEVER written to chrome.storage.local!
 const LOCAL_ENVELOPE_KEY = 'talachabi_encrypted_envelope';
 const LOCAL_SETTINGS_KEY = 'talachabi_settings';
 const LOCAL_SYNC_META_KEY = 'talachabi_sync_meta';
 const LOCAL_OAUTH_CLIENT_ID_KEY = 'talachabi_oauth_client_id';
+const LOCAL_SEAL_PUBKEY_KEY = 'talachabi_seal_pubkey_b64';
+const LOCAL_SEALED_QUEUE_KEY = 'talachabi_sealed_pending_logins';
 
 const SESSION_VK_KEY = 'talachabi_session_vk_b64';
 const SESSION_PENDING_SAVE_KEY = 'talachabi_pending_save';
@@ -104,6 +111,160 @@ async function readSyncMeta(): Promise<SyncMeta> {
 
 async function writeSyncMeta(meta: SyncMeta): Promise<void> {
   await chrome.storage.local.set({ [LOCAL_SYNC_META_KEY]: meta });
+}
+
+async function readSealPublicKey(): Promise<string | null> {
+  const res = await chrome.storage.local.get(LOCAL_SEAL_PUBKEY_KEY);
+  return (res[LOCAL_SEAL_PUBKEY_KEY] as string | undefined) ?? null;
+}
+
+async function ensureSealPublicKeyStored(
+  sodium: SodiumSumoInstance,
+  vk: Uint8Array,
+): Promise<void> {
+  const kp = derivePendingSaveKeypair(sodium, vk);
+  try {
+    const pubB64 = toBase64(sodium, kp.publicKey);
+    await chrome.storage.local.set({ [LOCAL_SEAL_PUBKEY_KEY]: pubB64 });
+  } finally {
+    zeroBytes(kp.privateKey);
+  }
+}
+
+async function readSealedQueue(): Promise<string[]> {
+  const res = await chrome.storage.local.get(LOCAL_SEALED_QUEUE_KEY);
+  const arr = res[LOCAL_SEALED_QUEUE_KEY];
+  return Array.isArray(arr) ? arr.filter((x): x is string => typeof x === 'string') : [];
+}
+
+async function upsertLoginIntoUnlockedVault(
+  sodium: SodiumSumoInstance,
+  vk: Uint8Array,
+  params: {
+    title: string;
+    username: string;
+    password: string;
+    url: string;
+    notes?: string;
+    itemId?: string;
+  },
+): Promise<boolean> {
+  const envelope = await readLocalEnvelope();
+  if (!envelope) return false;
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const cleanUser = params.username.trim();
+  const cleanUrl = params.url.trim();
+  const domain = cleanUrl ? registrableDomain(cleanUrl) : null;
+
+  let targetId = params.itemId;
+  if (!targetId && domain) {
+    const matched = inMemoryItems.find(
+      (i) =>
+        i.type === 'login' &&
+        (i.login?.username ?? '').trim().toLowerCase() === cleanUser.toLowerCase() &&
+        (i.login?.urls ?? []).some((u) => registrableDomain(u) === domain),
+    );
+    if (matched) targetId = matched.id;
+  }
+
+  const id = targetId ?? crypto.randomUUID();
+  const existingIdx = envelope.items.findIndex((e) => e.id === id);
+  const nextRev = existingIdx >= 0 ? envelope.items[existingIdx].rev + 1 : 1;
+  const existingItem = inMemoryItems.find((i) => i.id === id);
+
+  const history = [...(existingItem?.passwordHistory ?? [])];
+  if (
+    existingItem?.login?.password &&
+    existingItem.login.password !== params.password
+  ) {
+    history.push({
+      password: existingItem.login.password,
+      changedAt: nowSec,
+    });
+  }
+
+  const urls = [...(existingItem?.login?.urls ?? [])];
+  if (cleanUrl && !urls.includes(cleanUrl)) {
+    urls.unshift(cleanUrl);
+  }
+
+  const payloadObj = {
+    id,
+    type: 'login' as const,
+    title: params.title.trim() || existingItem?.title || domain || 'Login',
+    tags: existingItem?.tags ?? [],
+    favorite: existingItem?.favorite ?? false,
+    createdAt: existingItem?.createdAt ?? nowSec,
+    updatedAt: nowSec,
+    notes: params.notes?.trim() ?? existingItem?.notes ?? '',
+    customFields: existingItem?.customFields ?? [],
+    passwordHistory: history,
+    login: {
+      username: cleanUser,
+      password: params.password,
+      urls,
+    },
+  };
+
+  const blob = encryptItemJson(
+    sodium,
+    JSON.stringify(payloadObj),
+    vk,
+    id,
+    nextRev,
+    envelope.v,
+  );
+  const encRecord: EncryptedVaultItem = {
+    id,
+    rev: nextRev,
+    updatedAt: nowSec,
+    deleted: false,
+    nonce: blob.nonce,
+    ct: blob.ct,
+  };
+
+  const nextItems = [...envelope.items];
+  if (existingIdx >= 0) nextItems[existingIdx] = encRecord;
+  else nextItems.push(encRecord);
+
+  const nextEnvelope: VaultEnvelope = { ...envelope, items: nextItems };
+  await writeLocalEnvelope(nextEnvelope);
+  inMemoryItems = await decryptAllActive(sodium, nextEnvelope, vk);
+  return true;
+}
+
+async function flushSealedPendingLogins(
+  sodium: SodiumSumoInstance,
+  vk: Uint8Array,
+): Promise<boolean> {
+  const queue = await readSealedQueue();
+  if (queue.length === 0) return false;
+  let mergedAny = false;
+  for (const sealedB64 of queue) {
+    try {
+      const raw = unsealPendingLoginJson(sodium, sealedB64, vk);
+      const parsed = JSON.parse(raw) as {
+        title?: string;
+        username?: string;
+        password?: string;
+        url?: string;
+      };
+      if (parsed.password) {
+        const ok = await upsertLoginIntoUnlockedVault(sodium, vk, {
+          title: parsed.title ?? '',
+          username: parsed.username ?? '',
+          password: parsed.password,
+          url: parsed.url ?? '',
+        });
+        if (ok) mergedAny = true;
+      }
+    } catch {
+      // Ignore corrupt or mismatched sealed items.
+    }
+  }
+  await chrome.storage.local.remove(LOCAL_SEALED_QUEUE_KEY);
+  return mergedAny;
 }
 
 async function scheduleAutoLock(): Promise<void> {
@@ -418,6 +579,7 @@ async function buildSnapshot(): Promise<PopupStateSnapshot> {
   }
 
   const oauthClientId = await readOAuthClientId();
+  const sealedQueue = await readSealedQueue();
 
   return {
     hasVault: envelope !== null,
@@ -429,6 +591,7 @@ async function buildSnapshot(): Promise<PopupStateSnapshot> {
     accountEmail: meta.accountEmail,
     lastSyncedAt: meta.lastSyncedAt,
     pendingSave,
+    sealedPendingCount: sealedQueue.length,
     oauthClientId,
   };
 }
@@ -477,6 +640,7 @@ async function handleRequest(
         await chrome.storage.session.set({
           [SESSION_VK_KEY]: toBase64(sodium, vk),
         });
+        await ensureSealPublicKeyStored(sodium, vk);
         await scheduleAutoLock();
 
         return {
@@ -510,6 +674,8 @@ async function handleRequest(
         await chrome.storage.session.set({
           [SESSION_VK_KEY]: toBase64(sodium, vk),
         });
+        await ensureSealPublicKeyStored(sodium, vk);
+        await flushSealedPendingLogins(sodium, vk);
         await scheduleAutoLock();
         void runCloudSync();
         return { ok: true, data: await buildSnapshot() };
@@ -530,74 +696,152 @@ async function handleRequest(
       if (!(await ensureUnlockedFromSession()) || !inMemoryVk) {
         return { ok: false, error: 'locked' };
       }
-      const envelope = await readLocalEnvelope();
-      if (!envelope) return { ok: false, error: 'no_vault' };
+      const ok = await upsertLoginIntoUnlockedVault(sodium, inMemoryVk, {
+        title: req.title,
+        username: req.username,
+        password: req.password,
+        url: req.url,
+        notes: req.notes,
+        itemId: req.itemId,
+      });
+      if (!ok) return { ok: false, error: 'no_vault' };
 
-      const nowSec = Math.floor(Date.now() / 1000);
-      const id = req.itemId ?? crypto.randomUUID();
-      const existingIdx = envelope.items.findIndex((e) => e.id === id);
-      const nextRev = existingIdx >= 0 ? envelope.items[existingIdx].rev + 1 : 1;
-      const existingItem = inMemoryItems.find((i) => i.id === id);
-
-      const history = [...(existingItem?.passwordHistory ?? [])];
-      if (
-        existingItem?.login?.password &&
-        existingItem.login.password !== req.password
-      ) {
-        history.push({
-          password: existingItem.login.password,
-          changedAt: nowSec,
-        });
-      }
-
-      const payloadObj = {
-        id,
-        type: 'login' as const,
-        title: req.title.trim(),
-        tags: existingItem?.tags ?? [],
-        favorite: existingItem?.favorite ?? false,
-        createdAt: existingItem?.createdAt ?? nowSec,
-        updatedAt: nowSec,
-        notes: req.notes?.trim() ?? existingItem?.notes ?? '',
-        customFields: existingItem?.customFields ?? [],
-        passwordHistory: history,
-        login: {
-          username: req.username.trim(),
-          password: req.password,
-          urls: req.url.trim() ? [req.url.trim()] : [],
-        },
-      };
-
-      const blob = encryptItemJson(
-        sodium,
-        JSON.stringify(payloadObj),
-        inMemoryVk,
-        id,
-        nextRev,
-        envelope.v,
-      );
-      const encRecord: EncryptedVaultItem = {
-        id,
-        rev: nextRev,
-        updatedAt: nowSec,
-        deleted: false,
-        nonce: blob.nonce,
-        ct: blob.ct,
-      };
-
-      const nextItems = [...envelope.items];
-      if (existingIdx >= 0) nextItems[existingIdx] = encRecord;
-      else nextItems.push(encRecord);
-
-      const nextEnvelope: VaultEnvelope = { ...envelope, items: nextItems };
-      await writeLocalEnvelope(nextEnvelope);
-      inMemoryItems = await decryptAllActive(sodium, nextEnvelope, inMemoryVk);
       await chrome.storage.session.remove(SESSION_PENDING_SAVE_KEY);
       await chrome.action.setBadgeText({ text: '' });
       await scheduleAutoLock();
       void runCloudSync();
 
       return { ok: true, data: await buildSnapshot() };
+    }
+
+    case 'QUICK_SAVE_LOGIN': {
+      const sodium = await getSodium();
+      if ((await ensureUnlockedFromSession()) && inMemoryVk) {
+        const ok = await upsertLoginIntoUnlockedVault(sodium, inMemoryVk, {
+          title: req.title,
+          username: req.username,
+          password: req.password,
+          url: req.url,
+        });
+        if (!ok) return { ok: false, error: 'no_vault' };
+        await chrome.storage.session.remove(SESSION_PENDING_SAVE_KEY);
+        await chrome.action.setBadgeText({ text: '' });
+        await scheduleAutoLock();
+        void runCloudSync();
+        return {
+          ok: true,
+          data: { sealed: false, snapshot: await buildSnapshot() },
+        };
+      }
+
+      const pubKey = await readSealPublicKey();
+      if (!pubKey) {
+        return { ok: false, error: 'vault_not_initialized' };
+      }
+      const sealed = sealPendingLoginJson(
+        sodium,
+        JSON.stringify({
+          title: req.title,
+          username: req.username,
+          password: req.password,
+          url: req.url,
+        }),
+        pubKey,
+      );
+      const queue = await readSealedQueue();
+      queue.push(sealed);
+      await chrome.storage.local.set({ [LOCAL_SEALED_QUEUE_KEY]: queue });
+      await chrome.storage.session.remove(SESSION_PENDING_SAVE_KEY);
+      await chrome.action.setBadgeText({ text: '' });
+      return {
+        ok: true,
+        data: { sealed: true, snapshot: await buildSnapshot() },
+      };
+    }
+
+    case 'GET_PAGE_AUTOFILL': {
+      const envelope = await readLocalEnvelope();
+      const settings = await readSettings();
+      const unlocked = await ensureUnlockedFromSession();
+      const matches = unlocked
+        ? findMatchingLoginsForUrl(inMemoryItems, req.pageUrl).map((i) => ({
+            id: i.id,
+            title: i.title,
+            username: i.login?.username ?? '',
+          }))
+        : [];
+      const data: PageAutofillStatus = {
+        hasVault: envelope !== null,
+        unlocked,
+        locale: settings.locale,
+        matches,
+      };
+      return { ok: true, data };
+    }
+
+    case 'UNLOCK_FOR_PAGE': {
+      const sodium = await getSodium();
+      const envelope = await readLocalEnvelope();
+      if (!envelope) return { ok: false, error: 'no_vault' };
+      const kek = deriveKek(sodium, req.masterPassword, envelope.kdf);
+      try {
+        const vk = unwrapVaultKeyWithPassword(
+          sodium,
+          envelope.wrappedByPassword,
+          kek,
+          envelope.v,
+        );
+        zeroBytes(inMemoryVk);
+        inMemoryVk = vk;
+        inMemoryItems = await decryptAllActive(sodium, envelope, vk);
+        await chrome.storage.session.set({
+          [SESSION_VK_KEY]: toBase64(sodium, vk),
+        });
+        await ensureSealPublicKeyStored(sodium, vk);
+        await flushSealedPendingLogins(sodium, vk);
+        await scheduleAutoLock();
+        void runCloudSync();
+
+        const settings = await readSettings();
+        const matches = findMatchingLoginsForUrl(inMemoryItems, req.pageUrl).map(
+          (i) => ({
+            id: i.id,
+            title: i.title,
+            username: i.login?.username ?? '',
+          }),
+        );
+        const data: PageAutofillStatus = {
+          hasVault: true,
+          unlocked: true,
+          locale: settings.locale,
+          matches,
+        };
+        return { ok: true, data };
+      } catch {
+        return { ok: false, error: 'wrong_password' };
+      } finally {
+        zeroBytes(kek);
+      }
+    }
+
+    case 'GET_FILL_CREDENTIAL_FOR_PAGE': {
+      if (!(await ensureUnlockedFromSession())) {
+        return { ok: false, error: 'locked' };
+      }
+      const item = inMemoryItems.find((i) => i.id === req.itemId);
+      if (!item?.login) return { ok: false, error: 'not_found' };
+      const verified = findMatchingLoginsForUrl([item], req.pageUrl);
+      if (verified.length === 0) {
+        return { ok: false, error: 'domain_mismatch' };
+      }
+      await scheduleAutoLock();
+      return {
+        ok: true,
+        data: {
+          username: item.login.username,
+          password: item.login.password,
+        },
+      };
     }
 
     case 'DELETE_ITEM': {

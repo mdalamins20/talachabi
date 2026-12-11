@@ -266,6 +266,71 @@ class CoreCrypto {
     }
   }
 
+  /// Derives a deterministic X25519 keypair from [vaultKey] using BLAKE2b
+  /// (`crypto_generichash`) for zero-knowledge sealed-box writes while locked.
+  ///
+  /// The public key can safely be stored locally to seal newly captured logins
+  /// without asking for the master password; only the unlocked [vaultKey] can
+  /// re-derive the secret key to unseal them.
+  KeyPair derivePendingSaveKeyPair(SecureKey vaultKey) {
+    final seedBytes = _sodium.crypto.genericHash(
+      outLen: _sodium.crypto.box.seedBytes,
+      message: Uint8List.fromList(utf8.encode('talachabi:v1:pending-save-box')),
+      key: vaultKey,
+    );
+    final seed = secureKeyFromBytes(seedBytes, zeroSource: true);
+    try {
+      return _sodium.crypto.box.seedKeyPair(seed);
+    } finally {
+      seed.dispose();
+    }
+  }
+
+  /// Encrypts a UTF-8 JSON payload anonymously to [publicKey] via libsodium
+  /// `crypto_box_seal` (X25519 + XSalsa20-Poly1305) and returns Base64.
+  String sealPendingJson({
+    required Uint8List publicKey,
+    required String jsonPayload,
+  }) {
+    final plaintext = Uint8List.fromList(utf8.encode(jsonPayload));
+    try {
+      final sealed = _sodium.crypto.box.seal(
+        message: plaintext,
+        publicKey: publicKey,
+      );
+      return base64Encode(sealed);
+    } finally {
+      zeroBytes(plaintext);
+    }
+  }
+
+  /// Unseals a Base64 `crypto_box_seal` payload using the keypair derived from [vaultKey].
+  String unsealPendingJson({
+    required SecureKey vaultKey,
+    required String base64Ciphertext,
+  }) {
+    final kp = derivePendingSaveKeyPair(vaultKey);
+    try {
+      final ct = base64Decode(base64Ciphertext);
+      final plaintext = _sodium.crypto.box.sealOpen(
+        cipherText: ct,
+        publicKey: kp.publicKey,
+        secretKey: kp.secretKey,
+      );
+      try {
+        return utf8.decode(plaintext);
+      } finally {
+        zeroBytes(plaintext);
+      }
+    } on SodiumException {
+      throw const AuthenticationFailedException(
+        'Failed to unseal pending login payload.',
+      );
+    } finally {
+      kp.secretKey.dispose();
+    }
+  }
+
   EncryptedBlob _encryptSecureKey({
     required SecureKey secretToWrap,
     required SecureKey wrappingKey,

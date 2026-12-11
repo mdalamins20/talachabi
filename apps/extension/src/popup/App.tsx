@@ -255,14 +255,23 @@ export function App() {
   const handleSaveCaptured = async () => {
     const pending = snapshot?.pendingSave;
     if (!pending) return;
-    const res = await sendRuntime<PopupStateSnapshot>({
-      type: 'SAVE_LOGIN',
+    const res = await sendRuntime<{ sealed?: boolean; snapshot?: PopupStateSnapshot }>({
+      type: 'QUICK_SAVE_LOGIN',
       title: pending.hostname,
       username: pending.username,
       password: pending.password,
       url: pending.url,
     });
-    if (res.ok && res.data) setSnapshot(res.data);
+    if (res.ok && res.data?.snapshot) {
+      setSnapshot(res.data.snapshot);
+      showToast(
+        res.data.sealed
+          ? (locale === 'bn'
+              ? 'পাসওয়ার্ড ছাড়াই এনক্রিপ্ট করে সেভ হয়েছে!'
+              : 'Saved encrypted without unlocking!')
+          : (locale === 'bn' ? 'ভল্টে সেভ হয়েছে!' : 'Saved to vault!'),
+      );
+    }
   };
 
   const updateSettings = async (patch: Partial<ExtensionSettings>) => {
@@ -399,6 +408,40 @@ export function App() {
           </button>
         </header>
         <main className="content">
+          {snapshot.pendingSave && snapshot.hasVault ? (
+            <div className="card" style={{ borderColor: '#f2b134' }}>
+              <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 4 }}>
+                {locale === 'bn'
+                  ? `লগইন সেভ করবেন? (${snapshot.pendingSave.hostname})`
+                  : `Save login for ${snapshot.pendingSave.hostname}?`}
+              </div>
+              <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}>
+                {snapshot.pendingSave.username || '(no username)'}
+              </div>
+              <div className="row">
+                <button
+                  className="btn btn-primary btn-sm"
+                  style={{ flex: 1 }}
+                  onClick={() => void handleSaveCaptured()}
+                >
+                  {locale === 'bn' ? 'পাসওয়ার্ড ছাড়াই সেভ করুন' : 'Save (No Password)'}
+                </button>
+                <button
+                  className="btn btn-outline btn-sm"
+                  onClick={() =>
+                    void sendRuntime<PopupStateSnapshot>({
+                      type: 'DISMISS_PENDING_SAVE',
+                    }).then((r) => {
+                      if (r.ok && r.data) setSnapshot(r.data);
+                    })
+                  }
+                >
+                  ×
+                </button>
+              </div>
+            </div>
+          ) : null}
+
           <div style={{ textAlign: 'center', paddingTop: 6 }}>
             <img src="./icons/talachabi.svg" width={54} height={54} alt="" />
             <h2 style={{ fontSize: 18, marginTop: 8 }}>

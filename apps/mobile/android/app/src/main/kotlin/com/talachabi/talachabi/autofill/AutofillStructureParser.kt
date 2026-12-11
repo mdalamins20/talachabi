@@ -61,6 +61,8 @@ object AutofillStructureParser {
         var passwordId: AutofillId? = null
         var usernameValue: String? = null
         var passwordValue: String? = null
+        var fallbackCandidateId: AutofillId? = null
+        var fallbackCandidateValue: String? = null
         var focusedWebDomain: String? = null
         val seenWebDomains = linkedSetOf<String>()
 
@@ -91,7 +93,15 @@ object AutofillStructureParser {
                             usernameValue = textVal
                         }
                     }
-                    FieldKind.OTHER -> Unit
+                    FieldKind.OTHER -> {
+                        // Remember the nearest editable text/phone/number field appearing before
+                        // the password field so logins using phone, account ID, or unlabeled fields
+                        // are still detected cleanly alongside the password.
+                        if (passwordId == null && !isSearchOrOtpField(node)) {
+                            fallbackCandidateId = autofillId
+                            fallbackCandidateValue = textVal
+                        }
+                    }
                 }
             }
 
@@ -105,6 +115,11 @@ object AutofillStructureParser {
             if (root != null) {
                 visit(root, null)
             }
+        }
+
+        if (usernameId == null && passwordId != null && fallbackCandidateId != null) {
+            usernameId = fallbackCandidateId
+            usernameValue = fallbackCandidateValue
         }
 
         // Security: If a browser page exposes multiple distinct webDomains (e.g., cross-origin iframe),
@@ -152,8 +167,10 @@ object AutofillStructureParser {
         if (hints.any {
                 it == View.AUTOFILL_HINT_USERNAME ||
                     it == View.AUTOFILL_HINT_EMAIL_ADDRESS ||
+                    it == View.AUTOFILL_HINT_PHONE ||
                     it.contains("username") ||
-                    it.contains("email")
+                    it.contains("email") ||
+                    it.contains("phone")
             }
         ) {
             return FieldKind.USERNAME
@@ -166,13 +183,16 @@ object AutofillStructureParser {
             return FieldKind.PASSWORD
         }
         if (htmlType == "email" ||
+            htmlType == "tel" ||
             htmlAuto?.contains("username") == true ||
-            htmlAuto?.contains("email") == true
+            htmlAuto?.contains("email") == true ||
+            htmlAuto?.contains("tel") == true
         ) {
             return FieldKind.USERNAME
         }
 
         // 3. Android InputType variation flags
+        val inputClass = node.inputType and InputType.TYPE_MASK_CLASS
         val variation = node.inputType and InputType.TYPE_MASK_VARIATION
         if (variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
             variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
@@ -180,7 +200,8 @@ object AutofillStructureParser {
         ) {
             return FieldKind.PASSWORD
         }
-        if (variation == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS ||
+        if (inputClass == InputType.TYPE_CLASS_PHONE ||
+            variation == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS ||
             variation == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
         ) {
             return FieldKind.USERNAME
@@ -201,13 +222,34 @@ object AutofillStructureParser {
         if (combinedMeta.contains("username") ||
             combinedMeta.contains("email") ||
             combinedMeta.contains("e-mail") ||
+            combinedMeta.contains("phone") ||
+            combinedMeta.contains("mobile") ||
+            combinedMeta.contains("account") ||
+            combinedMeta.contains("identifier") ||
             combinedMeta.contains("login_id") ||
-            combinedMeta.contains("user_id")
+            combinedMeta.contains("user_id") ||
+            combinedMeta.contains("userid")
         ) {
             return FieldKind.USERNAME
         }
 
         return FieldKind.OTHER
+    }
+
+    private fun isSearchOrOtpField(node: AssistStructure.ViewNode): Boolean {
+        val htmlType = htmlAttr(node, "type")?.lowercase()
+        if (htmlType == "search") return true
+        val meta = listOfNotNull(
+            node.idEntry,
+            node.hint,
+            htmlAttr(node, "name"),
+            htmlAttr(node, "id"),
+            htmlAttr(node, "placeholder"),
+        ).joinToString(" ").lowercase()
+        return meta.contains("search") ||
+            meta.contains("captcha") ||
+            meta.contains("otp") ||
+            meta.contains("totp")
     }
 
     private fun htmlAttr(node: AssistStructure.ViewNode, key: String): String? {

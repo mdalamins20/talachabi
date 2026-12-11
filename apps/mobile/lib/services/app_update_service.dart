@@ -9,7 +9,7 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// Native package & ABI metadata reported by Android `MainActivity`.
+/// Native package & platform/ABI metadata reported by Android or Desktop build-time defines.
 @immutable
 class InstalledAppInfo {
   const InstalledAppInfo({
@@ -22,10 +22,10 @@ class InstalledAppInfo {
 
   final String versionName;
 
-  /// Pure un-multiplied Flutter build number (safe for `--split-per-abi`).
+  /// Pure un-multiplied Flutter build number (safe for Android `--split-per-abi`).
   final int versionCode;
 
-  /// Raw Android PackageManager versionCode (e.g. 2008 for arm64-v8a build 8).
+  /// Raw Android PackageManager versionCode (or build number on Desktop).
   final int rawVersionCode;
   final String primaryAbi;
   final List<String> supportedAbis;
@@ -33,7 +33,7 @@ class InstalledAppInfo {
   String get formattedLabel => 'v$versionName (Build $versionCode)';
 }
 
-/// Metadata for a single ABI-specific APK inside `version.json`.
+/// Metadata for a single platform/ABI release artifact inside `version.json`.
 @immutable
 class UpdateApkArtifact {
   const UpdateApkArtifact({
@@ -41,12 +41,14 @@ class UpdateApkArtifact {
     required this.url,
     required this.sha256,
     required this.sizeMb,
+    this.filename = '',
   });
 
   final String abi;
   final String url;
   final String sha256;
   final double sizeMb;
+  final String filename;
 
   factory UpdateApkArtifact.fromJson(String abi, Map<String, dynamic> json) {
     return UpdateApkArtifact(
@@ -54,11 +56,12 @@ class UpdateApkArtifact {
       url: (json['url'] as String? ?? '').trim(),
       sha256: (json['sha256'] as String? ?? '').trim().toLowerCase(),
       sizeMb: (json['size_mb'] as num?)?.toDouble() ?? 0.0,
+      filename: (json['filename'] as String? ?? '').trim(),
     );
   }
 }
 
-/// Parsed representation of root `version.json`.
+/// Parsed representation of root `version.json` (Android `apks` + Desktop `downloads`).
 @immutable
 class RemoteReleaseManifest {
   const RemoteReleaseManifest({
@@ -68,6 +71,7 @@ class RemoteReleaseManifest {
     required this.mandatory,
     required this.changelog,
     required this.apks,
+    required this.downloads,
     required this.rawJson,
     this.releasedAt,
   });
@@ -78,8 +82,26 @@ class RemoteReleaseManifest {
   final bool mandatory;
   final List<String> changelog;
   final Map<String, UpdateApkArtifact> apks;
+  final Map<String, UpdateApkArtifact> downloads;
   final String rawJson;
   final String? releasedAt;
+
+  static Map<String, UpdateApkArtifact> _parseArtifactMap(Object? raw) {
+    final map = <String, UpdateApkArtifact>{};
+    if (raw is Map) {
+      for (final entry in raw.entries) {
+        final key = entry.key.toString().trim();
+        final value = entry.value;
+        if (key.isNotEmpty && value is Map<String, dynamic>) {
+          final artifact = UpdateApkArtifact.fromJson(key, value);
+          if (artifact.url.isNotEmpty && artifact.sha256.length == 64) {
+            map[key] = artifact;
+          }
+        }
+      }
+    }
+    return map;
+  }
 
   static RemoteReleaseManifest? tryParse(String rawJson) {
     try {
@@ -106,28 +128,14 @@ class RemoteReleaseManifest {
         }
       }
 
-      final apks = <String, UpdateApkArtifact>{};
-      final rawApks = decoded['apks'];
-      if (rawApks is Map) {
-        for (final entry in rawApks.entries) {
-          final abi = entry.key.toString().trim();
-          final value = entry.value;
-          if (abi.isNotEmpty && value is Map<String, dynamic>) {
-            final artifact = UpdateApkArtifact.fromJson(abi, value);
-            if (artifact.url.isNotEmpty && artifact.sha256.length == 64) {
-              apks[abi] = artifact;
-            }
-          }
-        }
-      }
-
       return RemoteReleaseManifest(
         latestVersion: latestVersion,
         latestVersionCode: latestCode,
         minSupportedVersionCode: minCode,
         mandatory: mandatory,
         changelog: List.unmodifiable(changelog),
-        apks: Map.unmodifiable(apks),
+        apks: Map.unmodifiable(_parseArtifactMap(decoded['apks'])),
+        downloads: Map.unmodifiable(_parseArtifactMap(decoded['downloads'])),
         rawJson: rawJson,
         releasedAt: releasedAt,
       );
@@ -187,7 +195,7 @@ class DownloadProgress {
   final bool isVerifying;
 }
 
-/// Thrown when a downloaded APK fails strict SHA-256 integrity verification.
+/// Thrown when a downloaded installer/APK fails strict SHA-256 verification.
 class UpdateIntegrityException implements Exception {
   const UpdateIntegrityException(this.message);
 
@@ -197,24 +205,28 @@ class UpdateIntegrityException implements Exception {
   String toString() => 'UpdateIntegrityException: $message';
 }
 
-/// Zero-Rate-Limit, Anti-Bypass, SHA-256 Verified In-App Auto-Update Service.
+/// Zero-Rate-Limit, Anti-Bypass, SHA-256 Verified Cross-Platform In-App Auto-Update Service.
 ///
-/// Fetches `version.json` directly from GitHub Raw with jsDelivr CDN fallback
-/// (0 API rate limits, 0 backend cost) and enforces mandatory updates even when
-/// launched offline via a persisted `SharedPreferences` cache.
+/// Works on **Android** (split APKs via FileProvider), **Windows** (Inno Setup `.exe`),
+/// **macOS** (`.dmg`), and **Linux** (`.deb`).
 class AppUpdateService {
   AppUpdateService({
     http.Client? httpClient,
     MethodChannel? channel,
+    MethodChannel? securityChannel,
     Future<Directory> Function()? tempDirProvider,
     Future<SharedPreferences> Function()? prefsProvider,
     bool? isAndroidOverride,
+    TargetPlatform? platformOverride,
     DateTime Function()? clock,
   })  : _httpClient = httpClient,
         _channel = channel ?? const MethodChannel(channelName),
+        _securityChannel =
+            securityChannel ?? const MethodChannel('com.talachabi/security'),
         _tempDirProvider = tempDirProvider ?? getTemporaryDirectory,
         _prefsProvider = prefsProvider ?? SharedPreferences.getInstance,
         _isAndroidOverride = isAndroidOverride,
+        _platformOverride = platformOverride,
         _clock = clock ?? DateTime.now;
 
   static final AppUpdateService instance = AppUpdateService();
@@ -224,6 +236,16 @@ class AppUpdateService {
   static const String repoName = 'talachabi';
   static const String defaultBranch = 'main';
 
+  /// Build-time version metadata injected on Desktop CI releases via `--dart-define`.
+  static const String buildVersionName = String.fromEnvironment(
+    'TALACHABI_APP_VERSION',
+    defaultValue: '2026.12.10',
+  );
+  static const int buildVersionCode = int.fromEnvironment(
+    'TALACHABI_BUILD_NUMBER',
+    defaultValue: 13,
+  );
+
   static const Duration fetchTimeout = Duration(seconds: 8);
   static const Duration downloadConnectTimeout = Duration(seconds: 15);
   static const String _cachedManifestKey =
@@ -232,14 +254,41 @@ class AppUpdateService {
 
   final http.Client? _httpClient;
   final MethodChannel _channel;
+  final MethodChannel _securityChannel;
   final Future<Directory> Function() _tempDirProvider;
   final Future<SharedPreferences> Function() _prefsProvider;
   final bool? _isAndroidOverride;
+  final TargetPlatform? _platformOverride;
   final DateTime Function() _clock;
 
-  bool get isSupportedPlatform =>
-      _isAndroidOverride ??
-      (!kIsWeb && defaultTargetPlatform == TargetPlatform.android);
+  TargetPlatform get _platform =>
+      _platformOverride ??
+      (_isAndroidOverride == true
+          ? TargetPlatform.android
+          : defaultTargetPlatform);
+
+  bool get isAndroid => _platform == TargetPlatform.android;
+
+  bool get isDesktop =>
+      !kIsWeb &&
+      (_platform == TargetPlatform.windows ||
+          _platform == TargetPlatform.linux ||
+          _platform == TargetPlatform.macOS);
+
+  bool get isSupportedPlatform {
+    if (_isAndroidOverride != null) return _isAndroidOverride;
+    if (kIsWeb) return false;
+    return isAndroid || isDesktop;
+  }
+
+  String? get desktopPlatformKey {
+    return switch (_platform) {
+      TargetPlatform.windows => 'windows',
+      TargetPlatform.linux => 'linux',
+      TargetPlatform.macOS => 'macos',
+      _ => null,
+    };
+  }
 
   Uri _primaryManifestUri(int epochMs) => Uri.parse(
         'https://raw.githubusercontent.com/$repoOwner/$repoName/$defaultBranch/version.json?t=$epochMs',
@@ -249,9 +298,22 @@ class AppUpdateService {
         'https://cdn.jsdelivr.net/gh/$repoOwner/$repoName@$defaultBranch/version.json?t=$epochMs',
       );
 
-  /// Queries Android native `PackageInfo` + pure `talachabi_build_number` + ABIs.
+  /// Queries Android native `PackageInfo` + pure `talachabi_build_number`,
+  /// or returns compile-time version metadata on Windows / Linux / macOS.
   Future<InstalledAppInfo?> getInstalledAppInfo() async {
     if (!isSupportedPlatform) return null;
+
+    if (isDesktop) {
+      final key = desktopPlatformKey!;
+      return InstalledAppInfo(
+        versionName: buildVersionName,
+        versionCode: buildVersionCode,
+        rawVersionCode: buildVersionCode,
+        primaryAbi: key,
+        supportedAbis: List.unmodifiable([key]),
+      );
+    }
+
     try {
       final raw = await _channel.invokeMapMethod<String, dynamic>('getAppInfo');
       if (raw == null) return null;
@@ -349,7 +411,6 @@ class AppUpdateService {
 
     final matched = matchAbiArtifact(installed, manifest);
     if (matched == null) {
-      // Do not lock out the user if version.json has no matching APK artifact yet.
       return UpdateCheckResult(
         status: UpdateCheckStatus.noMatchingApk,
         installed: installed,
@@ -371,11 +432,19 @@ class AppUpdateService {
     );
   }
 
-  /// Selects the highest-priority ABI artifact supported by the current device.
+  /// Selects the matching artifact for Android ABIs or Desktop OS (`windows`/`linux`/`macos`).
   UpdateApkArtifact? matchAbiArtifact(
     InstalledAppInfo installed,
     RemoteReleaseManifest manifest,
   ) {
+    if (isDesktop) {
+      final key = desktopPlatformKey;
+      if (key != null && manifest.downloads[key] != null) {
+        return manifest.downloads[key];
+      }
+      return null;
+    }
+
     for (final abi in installed.supportedAbis) {
       final artifact = manifest.apks[abi];
       if (artifact != null) return artifact;
@@ -387,7 +456,25 @@ class AppUpdateService {
     return manifest.apks['universal'];
   }
 
-  /// Downloads the matched APK via streaming I/O and strictly verifies SHA-256.
+  String _extensionForArtifact(UpdateApkArtifact artifact) {
+    final lower = (artifact.filename.isNotEmpty
+            ? artifact.filename
+            : artifact.url)
+        .toLowerCase();
+    for (final ext in const [
+      '.apk',
+      '.exe',
+      '.dmg',
+      '.deb',
+      '.tar.gz',
+      '.zip',
+    ]) {
+      if (lower.endsWith(ext)) return ext;
+    }
+    return isAndroid ? '.apk' : '.exe';
+  }
+
+  /// Downloads the matched APK/Installer via streaming I/O and strictly verifies SHA-256.
   ///
   /// Throws [UpdateIntegrityException] and deletes the file immediately if the
   /// SHA-256 digest does not match [artifact.sha256].
@@ -398,7 +485,7 @@ class AppUpdateService {
     final uri = Uri.tryParse(artifact.url);
     if (uri == null || uri.scheme != 'https') {
       throw const UpdateIntegrityException(
-        'Invalid or non-HTTPS APK download URL.',
+        'Invalid or non-HTTPS download URL.',
       );
     }
 
@@ -418,8 +505,9 @@ class AppUpdateService {
     }
 
     final safeAbi = artifact.abi.replaceAll(RegExp(r'[^a-zA-Z0-9_\-]'), '_');
+    final ext = _extensionForArtifact(artifact);
     final targetFile = File(
-      '${updatesDir.path}${Platform.pathSeparator}talachabi_$safeAbi.apk',
+      '${updatesDir.path}${Platform.pathSeparator}talachabi_$safeAbi$ext',
     );
 
     if (await targetFile.exists()) {
@@ -435,7 +523,8 @@ class AppUpdateService {
         ..headers['Cache-Control'] = 'no-cache'
         ..headers['Pragma'] = 'no-cache';
 
-      final response = await client.send(request).timeout(downloadConnectTimeout);
+      final response =
+          await client.send(request).timeout(downloadConnectTimeout);
       if (response.statusCode != 200) {
         throw HttpException(
           'Download failed with HTTP ${response.statusCode}',
@@ -491,7 +580,7 @@ class AppUpdateService {
       if (actualHash != expectedHash) {
         await _safeDeleteFile(targetFile);
         throw const UpdateIntegrityException(
-          'SHA-256 verification failed. The downloaded APK was deleted for your safety.',
+          'SHA-256 verification failed. The downloaded file was deleted for your safety.',
         );
       }
 
@@ -515,6 +604,7 @@ class AppUpdateService {
 
   Future<bool> canInstallPackages() async {
     if (!isSupportedPlatform) return false;
+    if (isDesktop) return true;
     try {
       return await _channel.invokeMethod<bool>('canInstallPackages') ?? false;
     } on MissingPluginException {
@@ -525,7 +615,7 @@ class AppUpdateService {
   }
 
   Future<bool> openInstallPermissionSettings() async {
-    if (!isSupportedPlatform) return false;
+    if (!isAndroid) return true;
     try {
       return await _channel
               .invokeMethod<bool>('openInstallPermissionSettings') ??
@@ -537,8 +627,14 @@ class AppUpdateService {
     }
   }
 
+  /// Launches the verified Android APK installer or Desktop native installer.
   Future<bool> installApk(String filePath) async {
     if (!isSupportedPlatform) return false;
+
+    if (isDesktop) {
+      return _launchDesktopInstaller(filePath);
+    }
+
     try {
       return await _channel.invokeMethod<bool>(
             'installApk',
@@ -552,13 +648,159 @@ class AppUpdateService {
     }
   }
 
+  Future<bool> _launchDesktopInstaller(String filePath) async {
+    try {
+      final lower = filePath.toLowerCase();
+      if (_platform == TargetPlatform.windows) {
+        if (lower.endsWith('.exe')) {
+          try {
+            final launched = await _securityChannel.invokeMethod<bool>(
+                  'launchInstaller',
+                  <String, Object>{'filePath': filePath},
+                ) ??
+                false;
+            if (launched) {
+              // Exit running app so Inno Setup cleanly replaces binaries and restarts Talachabi.
+              Future<void>.delayed(
+                const Duration(milliseconds: 300),
+                () => exit(0),
+              );
+              return true;
+            }
+          } catch (_) {
+            // Fallback to detached Process.start below.
+          }
+          await Process.start(
+            filePath,
+            const ['/CLOSEAPPLICATIONS', '/RESTARTAPPLICATIONS'],
+            mode: ProcessStartMode.detached,
+          );
+          Future<void>.delayed(
+            const Duration(milliseconds: 300),
+            () => exit(0),
+          );
+          return true;
+        }
+        // Fallback for older ZIP releases: reveal file in Explorer.
+        await Process.start(
+          'explorer.exe',
+          ['/select,$filePath'],
+          mode: ProcessStartMode.detached,
+        );
+        return true;
+      }
+
+      if (_platform == TargetPlatform.macOS) {
+        await Process.start('open', [filePath], mode: ProcessStartMode.detached);
+        return true;
+      }
+
+      if (_platform == TargetPlatform.linux) {
+        await Process.start(
+          'xdg-open',
+          [filePath],
+          mode: ProcessStartMode.detached,
+        );
+        return true;
+      }
+      return false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> exitApp() async {
     if (!isSupportedPlatform) return;
+    if (isDesktop) {
+      exit(0);
+    }
     try {
       await _channel.invokeMethod<void>('exitApp');
     } catch (_) {
-      // Fallback if native channel is unavailable.
       await SystemNavigator.pop();
+    }
+  }
+
+  static const String _windowsRunRegKey =
+      r'HKCU\Software\Microsoft\Windows\CurrentVersion\Run';
+  static const String _windowsRunValueName = 'Talachabi';
+
+  /// Queries Windows Registry (`HKCU\...\Run\Talachabi`) for Auto-Start status.
+  /// Uses native Win32 C++ channel first, falling back to `reg.exe` if running
+  /// under a Dart Hot Reload session before C++ recompilation.
+  Future<bool> getWindowsAutoStartEnabled() async {
+    if (_platform != TargetPlatform.windows || kIsWeb) return false;
+    try {
+      final result =
+          await _securityChannel.invokeMethod<bool>('getAutoStartEnabled');
+      if (result != null) return result;
+    } on MissingPluginException {
+      // Fall through to reg.exe fallback below.
+    } catch (_) {
+      return false;
+    }
+    try {
+      final proc = await Process.run(
+        'reg',
+        ['query', _windowsRunRegKey, '/v', _windowsRunValueName],
+        runInShell: false,
+      );
+      return proc.exitCode == 0;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Enables or disables automatic launch of Talachabi on Windows startup.
+  Future<bool> setWindowsAutoStartEnabled(bool enabled) async {
+    if (_platform != TargetPlatform.windows || kIsWeb) return false;
+    try {
+      final result = await _securityChannel.invokeMethod<bool>(
+        'setAutoStartEnabled',
+        <String, Object>{'enabled': enabled},
+      );
+      if (result != null) return result;
+    } on MissingPluginException {
+      // Fall through to reg.exe fallback below.
+    } catch (_) {
+      return false;
+    }
+    try {
+      if (enabled) {
+        final exePath = Platform.resolvedExecutable;
+        final proc = await Process.run(
+          'reg',
+          [
+            'add',
+            _windowsRunRegKey,
+            '/v',
+            _windowsRunValueName,
+            '/t',
+            'REG_SZ',
+            '/d',
+            '"$exePath"',
+            '/f',
+          ],
+          runInShell: false,
+        );
+        return proc.exitCode == 0;
+      } else {
+        final proc = await Process.run(
+          'reg',
+          ['delete', _windowsRunRegKey, '/v', _windowsRunValueName, '/f'],
+          runInShell: false,
+        );
+        // Exit code 0 = deleted; exit code 1 when already absent is also fine.
+        if (proc.exitCode == 0) return true;
+        final check = await Process.run(
+          'reg',
+          ['query', _windowsRunRegKey, '/v', _windowsRunValueName],
+          runInShell: false,
+        );
+        return check.exitCode != 0;
+      }
+    } catch (_) {
+      return false;
     }
   }
 
@@ -635,13 +877,21 @@ class AppUpdateService {
       );
       if (await updatesDir.exists()) {
         await for (final entity in updatesDir.list()) {
-          if (entity is File && entity.path.toLowerCase().endsWith('.apk')) {
-            await _safeDeleteFile(entity);
+          if (entity is File) {
+            final lower = entity.path.toLowerCase();
+            if (lower.endsWith('.apk') ||
+                lower.endsWith('.exe') ||
+                lower.endsWith('.dmg') ||
+                lower.endsWith('.deb') ||
+                lower.endsWith('.zip') ||
+                lower.endsWith('.tar.gz')) {
+              await _safeDeleteFile(entity);
+            }
           }
         }
       }
     } catch (_) {
-      // Best-effort temp APK cleanup.
+      // Best-effort temp cleanup.
     }
   }
 

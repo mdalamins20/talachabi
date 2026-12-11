@@ -135,6 +135,9 @@ class TalachabiAutofillService : AutofillService() {
                 if (optionalIds.isNotEmpty()) {
                     saveInfoBuilder.setOptionalIds(optionalIds)
                 }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    saveInfoBuilder.setFlags(SaveInfo.FLAG_SAVE_ON_ALL_VIEWS_INVISIBLE)
+                }
                 responseBuilder.setSaveInfo(saveInfoBuilder.build())
             }
 
@@ -201,7 +204,9 @@ class TalachabiAutofillService : AutofillService() {
 
     private fun buildSaveDataTypes(form: ParsedAutofillForm): Int {
         var types = 0
-        if (form.usernameId != null) types = types or SaveInfo.SAVE_DATA_TYPE_USERNAME
+        if (form.usernameId != null) {
+            types = types or SaveInfo.SAVE_DATA_TYPE_USERNAME or SaveInfo.SAVE_DATA_TYPE_EMAIL_ADDRESS
+        }
         if (form.passwordId != null) types = types or SaveInfo.SAVE_DATA_TYPE_PASSWORD
         return types
     }

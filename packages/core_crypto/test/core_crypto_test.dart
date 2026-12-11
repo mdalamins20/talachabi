@@ -264,6 +264,35 @@ void main() {
       zeroBytes(buf);
       expect(buf, everyElement(equals(0)));
     });
+
+    test('seals pending login with X25519 public key and unseals only with matching VK', () {
+      final vk = crypto.generateVaultKey();
+      final wrongVk = crypto.generateVaultKey();
+      final kp = crypto.derivePendingSaveKeyPair(vk);
+      try {
+        const payload = '{"title":"bank.example","username":"u@ex.com","password":"Secret#99"}';
+        final sealed = crypto.sealPendingJson(
+          publicKey: kp.publicKey,
+          jsonPayload: payload,
+        );
+        expect(sealed, isNot(contains('Secret#99')));
+        expect(
+          crypto.unsealPendingJson(vaultKey: vk, base64Ciphertext: sealed),
+          equals(payload),
+        );
+        expect(
+          () => crypto.unsealPendingJson(
+            vaultKey: wrongVk,
+            base64Ciphertext: sealed,
+          ),
+          throwsA(isA<AuthenticationFailedException>()),
+        );
+      } finally {
+        kp.secretKey.dispose();
+        vk.dispose();
+        wrongVk.dispose();
+      }
+    });
   });
 
   group('RecoveryKeyCodec', () {

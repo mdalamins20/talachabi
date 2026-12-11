@@ -54,6 +54,10 @@
         </nav>
 
         <div class="nav-controls">
+          <a class="pill-btn pill-gold" href="/app">
+            <span data-i18n="en">Open Web App</span>
+            <span data-i18n="bn">ওয়েব অ্যাপ খুলুন</span>
+          </a>
           <button id="lang-toggle" class="pill-btn" type="button">বাংলা</button>
           <button id="theme-toggle" class="pill-btn" type="button">☀</button>
         </div>
@@ -97,9 +101,13 @@
                 <span data-i18n="en">Download Latest Release</span>
                 <span data-i18n="bn">সর্বশেষ ভার্সন ডাউনলোড করুন</span>
               </a>
+              <a class="btn btn-accent" href="/app">
+                <span data-i18n="en">Launch Web Vault</span>
+                <span data-i18n="bn">ওয়েব ভল্ট চালু করুন</span>
+              </a>
               <a class="btn btn-outline" href="https://github.com/mdalamins20/talachabi" target="_blank" rel="noopener noreferrer">
-                <span data-i18n="en">View Source on GitHub</span>
-                <span data-i18n="bn">GitHub-এ সোর্স কোড</span>
+                <span data-i18n="en">Source Code</span>
+                <span data-i18n="bn">সোর্স কোড</span>
               </a>
             </div>
 
@@ -337,7 +345,7 @@
 
             <div class="release-meta-box" id="release-meta-box">
               <div class="release-pill-row">
-                <span class="release-ver-pill mono" id="live-version-badge">v1.0.0 · Build 8</span>
+                <span class="release-ver-pill mono" id="live-version-badge">v2026.12.10 · Build 11</span>
                 <span class="release-verified-chip">
                   <span class="dot" aria-hidden="true"></span>
                   SHA-256
@@ -350,12 +358,10 @@
               <a
                 id="live-github-release-link"
                 class="release-gh-link"
-                href="https://github.com/mdalamins20/talachabi/releases"
-                target="_blank"
-                rel="noopener noreferrer"
+                href="/app"
               >
-                <span data-i18n="en">All GitHub Releases →</span>
-                <span data-i18n="bn">সব GitHub রিলিজ দেখুন →</span>
+                <span data-i18n="en">Or launch Talachabi Web Vault instantly →</span>
+                <span data-i18n="bn">অথবা এখনই তালাচাবি ওয়েব ভল্ট চালু করুন →</span>
               </a>
             </div>
           </div>
@@ -452,5 +458,69 @@
         </p>
       </div>
     </footer>
+
+    <!-- Chrome Extension 3-Step Visual Install Modal -->
+    <div id="chrome-install-modal" class="tc-modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="chrome-modal-title">
+      <div class="tc-modal">
+        <div class="tc-modal-head">
+          <div style="display:flex;align-items:center;gap:10px">
+            <img src="/icons/talachabi.svg" alt="" style="width:28px;height:28px;border-radius:7px" />
+            <h3 id="chrome-modal-title">
+              <span data-i18n="en">Add Talachabi to Chrome / Edge / Brave</span>
+              <span data-i18n="bn">Chrome / Edge / Brave-এ তালাচাবি যোগ করুন</span>
+            </h3>
+          </div>
+          <button id="chrome-modal-close" class="tc-modal-close" type="button" aria-label="Close">✕</button>
+        </div>
+
+        <p class="tc-modal-note">
+          <span data-i18n="en">
+            Your extension package download has started right here. Because Chrome blocks direct one-click installs outside the paid Chrome Web Store, follow these 3 quick steps (30 seconds):
+          </span>
+          <span data-i18n="bn">
+            এক্সটেনশন প্যাকেজটি সরাসরি এই সাইট থেকেই ডাউনলোড শুরু হয়েছে। Google Chrome-এর নিরাপত্তানীতির কারণে Chrome Web Store-এর বাইরে সরাসরি ১-ক্লিক ইনস্টল বন্ধ থাকায়, নিচের ৩টি সহজ ধাপ অনুসরণ করুন (মাত্র ৩০ সেকেন্ড):
+          </span>
+        </p>
+
+        <ol class="tc-steps">
+          <li>
+            <strong data-i18n="en">1. Extract the downloaded ZIP</strong>
+            <strong data-i18n="bn">১. ডাউনলোড হওয়া ZIP ফাইলটি আনজিপ (Extract) করুন</strong>
+            <span data-i18n="en">Right-click the downloaded Talachabi extension file and choose "Extract All".</span>
+            <span data-i18n="bn">ডাউনলোড হওয়া ফাইলে রাইট-ক্লিক করে "Extract All" দিয়ে ফোল্ডারটি বের করুন।</span>
+          </li>
+          <li>
+            <strong data-i18n="en">2. Open Chrome Extensions &amp; turn on Developer mode</strong>
+            <strong data-i18n="bn">২. Chrome Extensions খুলে Developer mode চালু করুন</strong>
+            <div class="tc-copy-row">
+              <code class="mono">chrome://extensions</code>
+              <button id="copy-chrome-ext-url" class="pill-btn" type="button">
+                <span data-i18n="en">Copy URL</span>
+                <span data-i18n="bn">লিঙ্ক কপি করুন</span>
+              </button>
+            </div>
+          </li>
+          <li>
+            <strong data-i18n="en">3. Click "Load unpacked" &amp; pick the folder</strong>
+            <strong data-i18n="bn">৩. "Load unpacked"-এ ক্লিক করে ফোল্ডারটি দেখিয়ে দিন</strong>
+            <span data-i18n="en">Pin Talachabi to your toolbar — auto-save &amp; autofill start working immediately!</span>
+            <span data-i18n="bn">টুলবারে তালাচাবি পিন করে নিন — সাথে সাথেই অটো-সেভ ও অটোফিল কাজ শুরু করবে!</span>
+          </li>
+        </ol>
+
+        <div class="tc-modal-foot">
+          <a id="chrome-modal-redownload" class="btn btn-primary" href="#downloads" download>
+            <span data-i18n="en">Download Package Again</span>
+            <span data-i18n="bn">আবার ডাউনলোড করুন</span>
+          </a>
+          <a class="btn btn-outline" href="/app">
+            <span data-i18n="en">Or Open Web Vault</span>
+            <span data-i18n="bn">অথবা ওয়েব ভল্ট খুলুন</span>
+          </a>
+        </div>
+      </div>
+    </div>
+
+    <div id="tc-download-toast" class="tc-toast" hidden role="status" aria-live="polite"></div>
   </body>
 </html>

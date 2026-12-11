@@ -267,4 +267,39 @@ void main() {
     expect(await File(path).exists(), isTrue);
     expect(progressEvents.any((e) => e.isVerifying), isTrue);
   });
+
+  test('matches Windows .exe installer from downloads map on Desktop',
+      () async {
+    final validHash =
+        sha256.convert(utf8.encode('windows-setup-exe-bytes')).toString();
+    final manifestJson = jsonEncode(<String, dynamic>{
+      'latest_version': '2026.12.11',
+      'latest_version_code': AppUpdateService.buildVersionCode + 1,
+      'min_supported_version_code': 1,
+      'mandatory': true,
+      'changelog': <String>['✨ Windows Setup Installer + Sidebar redesign'],
+      'apks': <String, dynamic>{},
+      'downloads': <String, dynamic>{
+        'windows': <String, dynamic>{
+          'filename': 'Talachabi-v2026.12.11-b14-windows-x64-setup.exe',
+          'url':
+              'https://github.com/mdalamins20/talachabi/releases/download/v2026.12.11%2B14/Talachabi-v2026.12.11-b14-windows-x64-setup.exe',
+          'sha256': validHash,
+          'size_mb': 19.4,
+        },
+      },
+    });
+
+    final service = AppUpdateService(
+      httpClient: MockClient((_) async => utf8JsonResponse(manifestJson)),
+      tempDirProvider: () async => tempDir,
+      platformOverride: TargetPlatform.windows,
+    );
+
+    final result = await service.checkForUpdate();
+    expect(result.status, UpdateCheckStatus.updateAvailable);
+    expect(result.hasInstallableUpdate, isTrue);
+    expect(result.matchedArtifact?.abi, 'windows');
+    expect(result.matchedArtifact?.filename.endsWith('.exe'), isTrue);
+  });
 }

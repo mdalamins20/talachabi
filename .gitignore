@@ -53,9 +53,10 @@ apps/mobile/macos/Flutter/ephemeral/
 apps/mobile/linux/flutter/ephemeral/
 apps/mobile/windows/flutter/ephemeral/
 
-# Chrome Extension (Phase 4)
+# Chrome Extension & Built Web Vault
 apps/extension/node_modules/
 apps/extension/dist/
+apps/web/app/
 
 # Secrets & Environment
 .env

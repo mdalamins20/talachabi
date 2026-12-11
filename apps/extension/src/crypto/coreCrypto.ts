@@ -448,3 +448,60 @@ export function generatePassphrase(
   }
   return words.join(options.separator);
 }
+
+const SEAL_DOMAIN_TAG = textEncoder.encode('talachabi:v1:pending-save-box-seed');
+
+/**
+ * Deterministically derives an X25519 keypair from the Vault Key (VK) using
+ * BLAKE2b keyed hash so pending logins can be encrypted with `crypto_box_seal`
+ * even while the vault is locked (zero plaintext on disk, no master password
+ * needed to save), and unsealed strictly once VK is unwrapped.
+ */
+export function derivePendingSaveKeypair(
+  sodium: SodiumSumoInstance,
+  vaultKey: Uint8Array,
+): { publicKey: Uint8Array; privateKey: Uint8Array } {
+  const seed = sodium.crypto_generichash(32, SEAL_DOMAIN_TAG, vaultKey);
+  try {
+    const kp = sodium.crypto_box_seed_keypair(seed);
+    return { publicKey: kp.publicKey, privateKey: kp.privateKey };
+  } finally {
+    zeroBytes(seed);
+  }
+}
+
+export function sealPendingLoginJson(
+  sodium: SodiumSumoInstance,
+  payloadJson: string,
+  publicKeyB64: string,
+): string {
+  const pubKey = fromBase64(sodium, publicKeyB64);
+  const plain = textEncoder.encode(payloadJson);
+  try {
+    const sealed = sodium.crypto_box_seal(plain, pubKey);
+    return toBase64(sodium, sealed);
+  } finally {
+    zeroBytes(plain);
+  }
+}
+
+export function unsealPendingLoginJson(
+  sodium: SodiumSumoInstance,
+  sealedB64: string,
+  vaultKey: Uint8Array,
+): string {
+  const kp = derivePendingSaveKeypair(sodium, vaultKey);
+  const sealed = fromBase64(sodium, sealedB64);
+  try {
+    const plain = sodium.crypto_box_seal_open(sealed, kp.publicKey, kp.privateKey);
+    try {
+      return textDecoder.decode(plain);
+    } finally {
+      zeroBytes(plain);
+    }
+  } catch {
+    throw new CryptoError('auth_failed', 'Failed to unseal pending login.');
+  } finally {
+    zeroBytes(kp.privateKey);
+  }
+}

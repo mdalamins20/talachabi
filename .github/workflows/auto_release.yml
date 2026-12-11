@@ -319,6 +319,8 @@ jobs:
 
       - name: Test & build Chrome MV3 extension
         working-directory: apps/extension
+        env:
+          VITE_GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.VITE_GOOGLE_OAUTH_CLIENT_ID }}
         run: |
           npm ci
           npm test
@@ -373,18 +375,18 @@ jobs:
           $env:PSModulePath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\Modules"
           flutter pub get
           flutter gen-l10n
-          $defines = @{}
+          $defines = @{
+            TALACHABI_APP_VERSION = $env:VERSION_NAME
+            TALACHABI_BUILD_NUMBER = $env:BUILD_NUMBER
+          }
           if (-not [string]::IsNullOrWhiteSpace($env:TALACHABI_GOOGLE_DESKTOP_CLIENT_ID)) {
             $defines["TALACHABI_GOOGLE_DESKTOP_CLIENT_ID"] = $env:TALACHABI_GOOGLE_DESKTOP_CLIENT_ID
           }
           if (-not [string]::IsNullOrWhiteSpace($env:TALACHABI_GOOGLE_DESKTOP_CLIENT_SECRET)) {
             $defines["TALACHABI_GOOGLE_DESKTOP_CLIENT_SECRET"] = $env:TALACHABI_GOOGLE_DESKTOP_CLIENT_SECRET
           }
-          $defineArgs = @()
-          if ($defines.Count -gt 0) {
-            ($defines | ConvertTo-Json) | Set-Content -Path dart_defines.json -Encoding UTF8
-            $defineArgs = @('--dart-define-from-file', 'dart_defines.json')
-          }
+          ($defines | ConvertTo-Json) | Set-Content -Path dart_defines.json -Encoding UTF8
+          $defineArgs = @('--dart-define-from-file', 'dart_defines.json')
           # Retry once on transient pdfium download failures in printing plugin CMake.
           for ($attempt = 1; $attempt -le 2; $attempt++) {
             & flutter build windows --release --build-name $env:VERSION_NAME --build-number $env:BUILD_NUMBER @defineArgs
@@ -398,19 +400,31 @@ jobs:
         if: always()
         run: Remove-Item -Force -ErrorAction SilentlyContinue apps/mobile/dart_defines.json
 
-      - name: Package Windows ZIP
+      - name: Build Windows Inno Setup Installer (.exe)
         env:
           VERSION_NAME: ${{ needs.prepare.outputs.version_name }}
           BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
         run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
           New-Item -ItemType Directory -Force -Path out_windows | Out-Null
-          Compress-Archive -Path "apps/mobile/build/windows/x64/runner/Release/*" -DestinationPath "out_windows/Talachabi-v$($env:VERSION_NAME)-b$($env:BUILD_NUMBER)-windows-x64.zip" -Force
+          $outBase = "Talachabi-v$($env:VERSION_NAME)-b$($env:BUILD_NUMBER)-windows-x64-setup"
+          & $iscc `
+            "/DMyAppVersion=$($env:VERSION_NAME)" `
+            "/DMyBuildNumber=$($env:BUILD_NUMBER)" `
+            "/DSourceDir=$(Resolve-Path 'apps/mobile/build/windows/x64/runner/Release')" `
+            "/DOutputDir=$(Resolve-Path 'out_windows')" `
+            "/DOutputBase=$outBase" `
+            "apps/mobile/windows/installer/talachabi.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Upload Windows ZIP to publish job
+      - name: Upload Windows Installer (.exe) to publish job
         uses: actions/upload-artifact@v4
         with:
           name: release-windows
-          path: out_windows/*.zip
+          path: out_windows/*.exe
           retention-days: 1
 
   build-linux:
@@ -441,25 +455,58 @@ jobs:
         run: |
           flutter pub get
           flutter gen-l10n
-          DART_DEFINES=()
+          DART_DEFINES=(
+            --dart-define="TALACHABI_APP_VERSION=${VERSION_NAME}"
+            --dart-define="TALACHABI_BUILD_NUMBER=${BUILD_NUMBER}"
+          )
           [ -n "$TALACHABI_GOOGLE_DESKTOP_CLIENT_ID" ] && DART_DEFINES+=(--dart-define="TALACHABI_GOOGLE_DESKTOP_CLIENT_ID=${TALACHABI_GOOGLE_DESKTOP_CLIENT_ID}")
           [ -n "$TALACHABI_GOOGLE_DESKTOP_CLIENT_SECRET" ] && DART_DEFINES+=(--dart-define="TALACHABI_GOOGLE_DESKTOP_CLIENT_SECRET=${TALACHABI_GOOGLE_DESKTOP_CLIENT_SECRET}")
           flutter build linux --release --build-name="$VERSION_NAME" --build-number="$BUILD_NUMBER" "${DART_DEFINES[@]}"
 
-      - name: Package Linux tar.gz
+      - name: Package Linux Debian Installer (.deb)
         env:
           VERSION_NAME: ${{ needs.prepare.outputs.version_name }}
           BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
         run: |
           mkdir -p out_linux
-          tar -czf "out_linux/Talachabi-v${VERSION_NAME}-b${BUILD_NUMBER}-linux-x64.tar.gz" \
-            -C apps/mobile/build/linux/x64/release/bundle .
+          PKG_DIR="deb_stage/talachabi"
+          mkdir -p "${PKG_DIR}/DEBIAN" "${PKG_DIR}/opt/talachabi" "${PKG_DIR}/usr/bin" \
+                   "${PKG_DIR}/usr/share/applications" "${PKG_DIR}/usr/share/icons/hicolor/scalable/apps"
+          cp -R apps/mobile/build/linux/x64/release/bundle/* "${PKG_DIR}/opt/talachabi/"
+          ln -sf /opt/talachabi/talachabi "${PKG_DIR}/usr/bin/talachabi"
+          cp apps/mobile/assets/images/talachabi_logo.svg "${PKG_DIR}/usr/share/icons/hicolor/scalable/apps/talachabi.svg"
+          cat <<EOF > "${PKG_DIR}/DEBIAN/control"
+          Package: talachabi
+          Version: ${VERSION_NAME}-${BUILD_NUMBER}
+          Section: utils
+          Priority: optional
+          Architecture: amd64
+          Depends: libgtk-3-0, libsecret-1-0, libsodium23
+          Maintainer: Muhammad Al-amin <mdalaminkhalifa2002@gmail.com>
+          Homepage: https://talachabi.web.app
+          Description: Talachabi — Zero-knowledge, open-source password manager
+           Encrypted on your device with Argon2id and XChaCha20-Poly1305.
+          EOF
+          cat <<EOF > "${PKG_DIR}/usr/share/applications/talachabi.desktop"
+          [Desktop Entry]
+          Name=Talachabi
+          Comment=Zero-knowledge open-source password manager
+          Exec=/usr/bin/talachabi
+          Icon=talachabi
+          Terminal=false
+          Type=Application
+          Categories=Utility;Security;
+          StartupWMClass=talachabi
+          EOF
+          chmod 0755 "${PKG_DIR}/DEBIAN"
+          dpkg-deb --build --root-owner-group "${PKG_DIR}" \
+            "out_linux/Talachabi-v${VERSION_NAME}-b${BUILD_NUMBER}-linux-x64.deb"
 
-      - name: Upload Linux archive to publish job
+      - name: Upload Linux .deb installer to publish job
         uses: actions/upload-artifact@v4
         with:
           name: release-linux
-          path: out_linux/*.tar.gz
+          path: out_linux/*.deb
           retention-days: 1
 
   build-macos:
@@ -485,26 +532,32 @@ jobs:
         run: |
           flutter pub get
           flutter gen-l10n
-          DART_DEFINES=()
+          DART_DEFINES=(
+            --dart-define="TALACHABI_APP_VERSION=${VERSION_NAME}"
+            --dart-define="TALACHABI_BUILD_NUMBER=${BUILD_NUMBER}"
+          )
           [ -n "$TALACHABI_GOOGLE_DESKTOP_CLIENT_ID" ] && DART_DEFINES+=(--dart-define="TALACHABI_GOOGLE_DESKTOP_CLIENT_ID=${TALACHABI_GOOGLE_DESKTOP_CLIENT_ID}")
           [ -n "$TALACHABI_GOOGLE_DESKTOP_CLIENT_SECRET" ] && DART_DEFINES+=(--dart-define="TALACHABI_GOOGLE_DESKTOP_CLIENT_SECRET=${TALACHABI_GOOGLE_DESKTOP_CLIENT_SECRET}")
           flutter build macos --release --build-name="$VERSION_NAME" --build-number="$BUILD_NUMBER" "${DART_DEFINES[@]}"
 
-      - name: Package macOS app ZIP
+      - name: Package macOS Installer (.dmg)
         env:
           VERSION_NAME: ${{ needs.prepare.outputs.version_name }}
           BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
         run: |
-          mkdir -p out_macos
+          mkdir -p out_macos dmg_stage
           APP_PATH=$(find apps/mobile/build/macos/Build/Products/Release -maxdepth 1 -name "*.app" | head -n 1)
-          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" \
-            "out_macos/Talachabi-v${VERSION_NAME}-b${BUILD_NUMBER}-macos.zip"
+          cp -R "$APP_PATH" dmg_stage/
+          ln -s /Applications dmg_stage/Applications
+          hdiutil create -volname "Talachabi" -srcfolder dmg_stage -ov -format UDZO \
+            "out_macos/Talachabi-v${VERSION_NAME}-b${BUILD_NUMBER}-macos.dmg"
+          rm -rf dmg_stage
 
-      - name: Upload macOS ZIP to publish job
+      - name: Upload macOS DMG installer to publish job
         uses: actions/upload-artifact@v4
         with:
           name: release-macos
-          path: out_macos/*.zip
+          path: out_macos/*.dmg
           retention-days: 1
 
   build-ios:
@@ -611,6 +664,18 @@ jobs:
           apks_manifest = {}
           downloads_manifest = {}
 
+          # Carry forward previous platform entries from existing version.json so a transient
+          # runner failure on one OS never wipes out its download card from the website.
+          if os.path.exists("version.json"):
+              try:
+                  with open("version.json", "r", encoding="utf-8") as prev_f:
+                      prev_data = json.load(prev_f)
+                  prev_dl = prev_data.get("downloads") or {}
+                  if isinstance(prev_dl, dict):
+                      downloads_manifest.update(prev_dl)
+              except Exception:
+                  pass
+
           for artifact_file in sorted(glob.glob("downloaded_artifacts/release-*/*")):
               if not os.path.isfile(artifact_file):
                   continue
@@ -656,6 +721,7 @@ jobs:
               "mandatory": True,
               "released_at": released_at,
               "release_url": f"https://github.com/{repo}/releases/tag/{encoded_tag}",
+              "web_app_url": "https://talachabi.web.app/app",
               "changelog": changelog,
               "apks": apks_manifest,
               "downloads": downloads_manifest,
@@ -670,11 +736,11 @@ jobs:
               for abi, info in apks_manifest.items():
                   f.write(f"- **Android (`{abi}`)** ({info['size_mb']} MB): `{info['sha256']}`\n")
               platform_labels = {
-                  "windows": "Windows (x64 ZIP)",
-                  "linux": "Linux (x64 tar.gz)",
-                  "macos": "macOS (App ZIP)",
-                  "ios": "iOS (Unsigned IPA)",
-                  "extension": "Chrome / Edge / Brave Extension (MV3 ZIP)",
+                  "windows": "Windows Installer (x64 Setup .exe)",
+                  "linux": "Linux Installer (amd64 .deb)",
+                  "macos": "macOS Installer (.dmg)",
+                  "ios": "iOS (Unsigned .ipa)",
+                  "extension": "Chrome / Edge / Brave Extension (MV3 .zip)",
               }
               for key, label in platform_labels.items():
                   if key in downloads_manifest:
@@ -736,3 +802,45 @@ jobs:
       - name: Final workspace cleanup
         if: always()
         run: rm -rf downloaded_artifacts release_assets release_notes.md
+
+  deploy-web:
+    name: Build & Auto-Deploy Web Vault + Website (talachabi.web.app)
+    needs:
+      - prepare
+      - publish
+    if: always() && needs.prepare.result == 'success' && (needs.publish.result == 'success' || needs.publish.result == 'skipped')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: apps/extension/package-lock.json
+
+      - name: Build Talachabi Web Vault (/app)
+        working-directory: apps/extension
+        env:
+          VITE_GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.VITE_GOOGLE_OAUTH_CLIENT_ID }}
+        run: |
+          npm ci
+          npm run build:web
+
+      - name: Deploy Website & Web Vault to Firebase Hosting
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          if [ -z "$FIREBASE_SERVICE_ACCOUNT" ]; then
+            echo "::notice::FIREBASE_SERVICE_ACCOUNT secret not configured yet. Skipping automatic Firebase Hosting deploy."
+            exit 0
+          fi
+          printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > /tmp/firebase-sa.json
+          export GOOGLE_APPLICATION_CREDENTIALS=/tmp/firebase-sa.json
+          npx --yes firebase-tools deploy --only hosting --project talachabi-vault-2026 --non-interactive
+
+      - name: Clean up ephemeral Firebase credentials
+        if: always()
+        run: rm -f /tmp/firebase-sa.json

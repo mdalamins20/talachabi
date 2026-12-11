@@ -37,6 +37,9 @@ class AppUpdateDialog extends StatefulWidget {
     BuildContext context, {
     AppUpdateService? service,
   }) async {
+    if (Platform.environment.containsKey('FLUTTER_TEST') && service == null) {
+      return;
+    }
     final updater = service ?? AppUpdateService.instance;
     if (!updater.isSupportedPlatform || _startupCheckRan || _isDialogShowing) {
       return;
@@ -224,8 +227,8 @@ class _AppUpdateDialogState extends State<AppUpdateDialog>
       setState(() {
         _phase = _UpdatePhase.error;
         _errorMessage = isBn
-            ? 'অ্যান্ড্রয়েড ইনস্টলার চালু করা যায়নি। আবার চেষ্টা করুন।'
-            : 'Could not open Android Package Installer. Please try again.';
+            ? 'ইনস্টলার চালু করা যায়নি। আবার চেষ্টা করুন।'
+            : 'Could not launch the system installer. Please try again.';
       });
     }
   }
@@ -395,7 +398,7 @@ class _AppUpdateDialogState extends State<AppUpdateDialog>
                     Text(
                       artifact.sizeMb > 0
                           ? '${artifact.sizeMb.toStringAsFixed(1)} MB'
-                          : 'APK',
+                          : (_service.isDesktop ? 'Installer' : 'APK'),
                       style: theme.textTheme.bodySmall,
                     ),
                     const Spacer(),

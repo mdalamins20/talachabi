@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:core_crypto/core_crypto.dart';
 import 'package:flutter/foundation.dart';
@@ -9,6 +10,7 @@ import 'package:sync_drive/sync_drive.dart';
 import 'package:vault_model/vault_model.dart';
 
 import '../data/repositories/vault_repository.dart';
+import '../data/services/autofill_bridge_service.dart';
 import '../data/services/biometric_key_service.dart';
 import '../data/services/cloud_auth_service.dart';
 import '../data/services/desktop_google_oauth_service.dart';
@@ -387,6 +389,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       _disposeKeyMaterial();
       _vaultKey = created.vaultKey;
       _envelope = created.envelope;
+      await _persistSealPublicKey(created.vaultKey);
 
       await ref.read(settingsProvider.notifier).completeOnboarding();
       await ref.read(biometricKeyServiceProvider).recordMasterPasswordUnlock(
@@ -439,6 +442,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       _disposeKeyMaterial();
       _vaultKey = unlocked.vaultKey;
       _envelope = unlocked.envelope;
+      await _persistSealPublicKey(unlocked.vaultKey);
 
       final bioEnabled = ref.read(settingsProvider).biometricEnabled;
       await bio.recordMasterPasswordUnlock(
@@ -454,6 +458,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
         lockoutUntil: null,
       );
       _resetIdleTimer();
+      await _flushSealedPendingLogins();
       unawaited(ref.read(syncStatusProvider.notifier).syncNow());
       return true;
     } on AuthenticationFailedException {
@@ -489,6 +494,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       _disposeKeyMaterial();
       _vaultKey = unlocked.vaultKey;
       _envelope = unlocked.envelope;
+      await _persistSealPublicKey(unlocked.vaultKey);
 
       state = state.copyWith(
         phase: VaultSessionPhase.unlocked,
@@ -499,6 +505,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
         unlockedViaRecoveryKey: true,
       );
       _resetIdleTimer();
+      await _flushSealedPendingLogins();
       unawaited(ref.read(syncStatusProvider.notifier).syncNow());
       return true;
     } on CryptoException {
@@ -539,6 +546,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       _disposeKeyMaterial();
       _vaultKey = unlocked.vaultKey;
       _envelope = unlocked.envelope;
+      await _persistSealPublicKey(unlocked.vaultKey);
 
       state = state.copyWith(
         phase: VaultSessionPhase.unlocked,
@@ -546,6 +554,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
         isBusy: false,
       );
       _resetIdleTimer();
+      await _flushSealedPendingLogins();
       unawaited(ref.read(syncStatusProvider.notifier).syncNow());
       return true;
     } catch (_) {
@@ -825,6 +834,100 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     await ref.read(settingsProvider.notifier).setBiometricEnabled(true);
     state = state.copyWith(biometricReady: true);
     return true;
+  }
+
+  /// Persists the public-only X25519 key so Autofill can seal new logins without
+  /// requiring the Master Password while the vault is locked.
+  Future<void> _persistSealPublicKey(SecureKey vaultKey) async {
+    try {
+      final kp = ref.read(coreCryptoProvider).derivePendingSaveKeyPair(vaultKey);
+      try {
+        await ref
+            .read(localVaultStorageProvider)
+            .writeSealPublicKey(base64Encode(kp.publicKey));
+      } finally {
+        kp.secretKey.dispose();
+      }
+    } catch (_) {
+      // Non-fatal: sealed quick-save simply stays unavailable until next unlock.
+    }
+  }
+
+  /// Seals a captured Android Autofill login using the stored X25519 public key
+  /// without asking for the Master Password. Automatically unseals & syncs on next unlock.
+  Future<bool> sealPendingAutofillSave(AutofillSaveRequest req) async {
+    final pubB64 = await ref.read(localVaultStorageProvider).readSealPublicKey();
+    if (pubB64 == null || pubB64.isEmpty) return false;
+    final payload = jsonEncode(<String, dynamic>{
+      'title': req.target.displayTarget,
+      'username': req.username,
+      'password': req.password,
+      'urls': <String>[
+        if (req.target.webDomain != null && req.target.webDomain!.isNotEmpty)
+          'https://${req.target.webDomain}'
+        else if (req.target.packageName != null &&
+            req.target.packageName!.isNotEmpty)
+          'androidapp://${req.target.packageName}',
+      ],
+      'capturedAt': DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000,
+    });
+    final sealed = ref.read(coreCryptoProvider).sealPendingJson(
+          publicKey: base64Decode(pubB64),
+          jsonPayload: payload,
+        );
+    await ref.read(localVaultStorageProvider).appendSealedPendingLogin(sealed);
+    return true;
+  }
+
+  /// Unseals any logins saved without password while locked, saves them into the
+  /// encrypted vault, and schedules Drive sync.
+  Future<void> _flushSealedPendingLogins() async {
+    final vk = _vaultKey;
+    if (vk == null) return;
+    final storage = ref.read(localVaultStorageProvider);
+    final sealedList = await storage.readSealedPendingLogins();
+    if (sealedList.isEmpty) return;
+
+    final crypto = ref.read(coreCryptoProvider);
+    final toImport = <VaultItem>[];
+    for (final b64 in sealedList) {
+      try {
+        final raw = crypto.unsealPendingJson(
+          vaultKey: vk,
+          base64Ciphertext: b64,
+        );
+        final map = jsonDecode(raw) as Map<String, dynamic>;
+        final nowSec = (map['capturedAt'] as int?) ??
+            (DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000);
+        final title = (map['title'] as String?)?.trim();
+        final username = (map['username'] as String?) ?? '';
+        final password = (map['password'] as String?) ?? '';
+        final urls = (map['urls'] is List)
+            ? (map['urls'] as List).whereType<String>().toList()
+            : const <String>[];
+        if (password.isEmpty) continue;
+        toImport.add(
+          VaultItem(
+            id: VaultItem.generateId(),
+            type: VaultItemType.login,
+            title: (title == null || title.isEmpty) ? 'Saved login' : title,
+            createdAt: nowSec,
+            updatedAt: nowSec,
+            login: LoginData(
+              username: username,
+              password: password,
+              urls: urls,
+            ),
+          ),
+        );
+      } catch (_) {
+        // Skip unreadable entries (e.g. if vault was recreated with a new VK).
+      }
+    }
+    await storage.clearSealedPendingLogins();
+    if (toImport.isNotEmpty) {
+      await importItems(toImport);
+    }
   }
 
   void _disposeKeyMaterial() {

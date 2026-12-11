@@ -5,11 +5,14 @@ import {
   SALT_BYTES,
   decryptItemJson,
   deriveKek,
+  derivePendingSaveKeypair,
   encryptItemJson,
   generatePassphrase,
   generatePassword,
   getSodium,
+  sealPendingLoginJson,
   toBase64,
+  unsealPendingLoginJson,
   unwrapVaultKeyWithPassword,
   wrapVaultKeyWithPassword,
   zeroBytes,
@@ -69,6 +72,34 @@ describe('Extension libsodium crypto guarantees', () => {
     });
     expect(phrase.split('-').length).toBe(6);
     expect(/[0-9]/.test(phrase)).toBe(true);
+  });
+
+  it('seals pending logins with X25519 public key while locked and unseals only with matching VK', async () => {
+    const sodium = await getSodium();
+    const vk = sodium.randombytes_buf(KEY_BYTES);
+    const wrongVk = sodium.randombytes_buf(KEY_BYTES);
+    const kp = derivePendingSaveKeypair(sodium, vk);
+    const payload = JSON.stringify({
+      title: 'example.com',
+      username: 'user@example.com',
+      password: 'S3cure!LoginPass',
+      urls: ['https://example.com'],
+    });
+
+    const sealedB64 = sealPendingLoginJson(
+      sodium,
+      payload,
+      toBase64(sodium, kp.publicKey),
+    );
+    expect(sealedB64).not.toContain('S3cure!LoginPass');
+    expect(unsealPendingLoginJson(sodium, sealedB64, vk)).toBe(payload);
+    expect(() => unsealPendingLoginJson(sodium, sealedB64, wrongVk)).toThrow(
+      CryptoError,
+    );
+
+    zeroBytes(vk);
+    zeroBytes(wrongVk);
+    zeroBytes(kp.privateKey);
   });
 });
 

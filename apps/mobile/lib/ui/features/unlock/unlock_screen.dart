@@ -1,11 +1,14 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../../data/services/autofill_bridge_service.dart';
 import '../../../l10n/generated/app_localizations.dart';
 import '../../../state/app_providers.dart';
+import '../../../state/autofill_controller.dart';
 import '../../../state/sync_controller.dart';
 import '../../../widgets/app_update_dialog.dart';
 import '../../core/theme/talachabi_colors.dart';
@@ -106,11 +109,47 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
     );
   }
 
+  Future<void> _quickSaveWithoutPassword(AutofillSaveRequest req) async {
+    final ok = await ref
+        .read(vaultSessionProvider.notifier)
+        .sealPendingAutofillSave(req);
+    if (!mounted) return;
+    if (ok) {
+      ref.read(autofillProvider.notifier).clearPendingRequest();
+      final isBn = Localizations.localeOf(context).languageCode == 'bn';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isBn
+                ? '🔒 পাসওয়ার্ড ছাড়াই নিরাপদে সেভ হয়েছে! পরের আনলকে ভল্টে সিংক হবে।'
+                : '🔒 Saved securely without unlocking! Will sync on next unlock.',
+          ),
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      if (mounted) {
+        await SystemNavigator.pop();
+      }
+    } else {
+      final isBn = Localizations.localeOf(context).languageCode == 'bn';
+      setState(() {
+        _errorMessage = isBn
+            ? 'একবার ভল্ট আনলক করলে পাসওয়ার্ড ছাড়া সেভ চালু হয়ে যাবে।'
+            : 'Unlock once to enable passwordless quick-save.';
+      });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.tc;
     final l10n = AppLocalizations.of(context);
     final session = ref.watch(vaultSessionProvider);
+    final autofill = ref.watch(autofillProvider);
+    final pendingSave = autofill.pendingRequest is AutofillSaveRequest
+        ? autofill.pendingRequest! as AutofillSaveRequest
+        : null;
+    final isBn = Localizations.localeOf(context).languageCode == 'bn';
     final lockoutSec = session.remainingLockoutSeconds;
 
     return Scaffold(
@@ -123,6 +162,71 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (pendingSave != null) ...[
+                    Container(
+                      padding: const EdgeInsets.all(TalachabiSpace.md),
+                      decoration: BoxDecoration(
+                        color: c.surface,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: c.primary.withValues(alpha: 0.65),
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(LucideIcons.keyRound, color: c.primary, size: 20),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  isBn
+                                      ? 'নতুন লগইন সেভ করুন (পাসওয়ার্ড লাগবে না)'
+                                      : 'Save new login (No password needed)',
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .titleSmall
+                                      ?.copyWith(color: c.primary),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            '${pendingSave.target.displayTarget}'
+                            '${pendingSave.username.isNotEmpty ? ' • ${pendingSave.username}' : ''}',
+                            style: Theme.of(context).textTheme.bodySmall,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          const SizedBox(height: 12),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: FilledButton.icon(
+                                  onPressed: () =>
+                                      _quickSaveWithoutPassword(pendingSave),
+                                  icon: const Icon(LucideIcons.shieldCheck, size: 18),
+                                  label: Text(
+                                    isBn ? 'এখনই সেভ করুন' : 'Save Now',
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              OutlinedButton(
+                                onPressed: () => ref
+                                    .read(autofillProvider.notifier)
+                                    .clearPendingRequest(),
+                                child: Text(isBn ? 'বাদ দিন' : 'Dismiss'),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: TalachabiSpace.lg),
+                  ],
                   if (session.isDeviceCompromised) ...[
                     WarningCard(
                       title: l10n.rootWarningTitle,
