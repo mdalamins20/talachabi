@@ -8,6 +8,7 @@ import '../../../state/app_providers.dart';
 import '../../../state/sync_controller.dart';
 import '../../core/theme/talachabi_colors.dart';
 import '../../core/theme/talachabi_typography.dart';
+import '../qr_login/qr_login_panel.dart';
 
 /// Spec Section 7.2: 3 calm slides (Zero-knowledge, Sync via own Drive, Free & open source),
 /// Skip button, language switcher, and primary "Get started" button.
@@ -73,12 +74,142 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     }
   }
 
+  void _openMobileLoginMenu() {
+    final isBn = Localizations.localeOf(context).languageCode == 'bn';
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetCtx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: TalachabiSpace.sm),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                key: const Key('mobile_menu_qr_login_tile'),
+                leading: Icon(LucideIcons.qrCode, color: context.tc.primary),
+                title: Text(
+                  isBn
+                      ? 'QR কোড দিয়ে লগইন করুন'
+                      : 'Login with QR Code',
+                ),
+                subtitle: Text(
+                  isBn
+                      ? 'Gmail ছাড়াই অন্য ডিভাইস থেকে স্ক্যান করে অ্যাকাউন্ট আনুন'
+                      : 'Show QR code to link from your existing phone without Gmail',
+                ),
+                onTap: () {
+                  Navigator.of(sheetCtx).pop();
+                  context.push('/qr-login');
+                },
+              ),
+              ListTile(
+                leading: Icon(LucideIcons.cloudDownload, color: context.tc.accent),
+                title: Text(AppLocalizations.of(context).restoreFromDriveButton),
+                onTap: () {
+                  Navigator.of(sheetCtx).pop();
+                  _restoreFromDrive();
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.tc;
     final l10n = AppLocalizations.of(context);
     final settings = ref.watch(settingsProvider);
+    final isDesktop = ref.watch(isDesktopPlatformProvider);
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
+
+    // Desktop-first WhatsApp-style QR Login experience: show QR Code FIRST on window open,
+    // with Google Sign-In & Local Vault Creation as clean optional buttons below!
+    if (isDesktop) {
+      return Scaffold(
+        body: SafeArea(
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  TalachabiSpace.lg,
+                  TalachabiSpace.md,
+                  TalachabiSpace.lg,
+                  0,
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        final next = settings.isBengali ? 'en' : 'bn';
+                        ref.read(settingsProvider.notifier).setLocaleCode(next);
+                      },
+                      icon: const Icon(LucideIcons.languages, size: 18),
+                      label: Text(settings.isBengali ? 'English' : 'বাংলা'),
+                    ),
+                    TextButton(
+                      onPressed: _goToCreateVault,
+                      child: Text(l10n.createVaultTitle),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: Center(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(TalachabiSpace.lg),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 460),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          const QrLoginPanel(qrSize: 210),
+                          const SizedBox(height: TalachabiSpace.md),
+                          OutlinedButton.icon(
+                            key: const Key('restore_from_drive_button'),
+                            onPressed: _restoring ? null : _restoreFromDrive,
+                            icon: _restoring
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Icon(LucideIcons.cloudDownload,
+                                    size: 18),
+                            label: Text(
+                              _restoring
+                                  ? l10n.restoreCheckingDrive
+                                  : l10n.restoreFromDriveButton,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          const SizedBox(height: TalachabiSpace.xs),
+                          TextButton(
+                            onPressed: _restoring ? null : _goToCreateVault,
+                            child: Text(l10n.getStarted),
+                          ),
+                          const SizedBox(height: TalachabiSpace.xs),
+                          Text(
+                            l10n.zeroKnowledgeFooter,
+                            style: Theme.of(context).textTheme.bodySmall,
+                            textAlign: TextAlign.center,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
 
     final slides = [
       (
@@ -109,13 +240,27 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  OutlinedButton.icon(
-                    onPressed: () {
-                      final next = settings.isBengali ? 'en' : 'bn';
-                      ref.read(settingsProvider.notifier).setLocaleCode(next);
-                    },
-                    icon: const Icon(LucideIcons.languages, size: 18),
-                    label: Text(settings.isBengali ? 'English' : 'বাংলা'),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        key: const Key('onboarding_menu_button'),
+                        tooltip: settings.isBengali
+                            ? 'QR লগইন মেনু'
+                            : 'QR Login Menu',
+                        icon: const Icon(LucideIcons.menu),
+                        onPressed: _openMobileLoginMenu,
+                      ),
+                      const SizedBox(width: 4),
+                      OutlinedButton.icon(
+                        onPressed: () {
+                          final next = settings.isBengali ? 'en' : 'bn';
+                          ref.read(settingsProvider.notifier).setLocaleCode(next);
+                        },
+                        icon: const Icon(LucideIcons.languages, size: 18),
+                        label: Text(settings.isBengali ? 'English' : 'বাংলা'),
+                      ),
+                    ],
                   ),
                   TextButton(
                     onPressed: _goToCreateVault,

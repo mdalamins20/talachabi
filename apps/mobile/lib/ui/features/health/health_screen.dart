@@ -69,7 +69,7 @@ class _HealthScreenState extends ConsumerState<HealthScreen> {
       body: SafeArea(
         child: summary.totalLogins == 0
             ? EmptyStateView(
-                icon: LucideIcons.heartPulse,
+                icon: LucideIcons.shieldCheck,
                 title: l10n.healthTitle,
                 body: l10n.healthNoItemsBody,
                 actionLabel: l10n.addItem,
@@ -83,83 +83,174 @@ class _HealthScreenState extends ConsumerState<HealthScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Card(
-                          child: Padding(
-                            padding: const EdgeInsets.all(TalachabiSpace.lg),
-                            child: Row(
-                              children: [
-                                SizedBox(
-                                  width: 84,
-                                  height: 84,
-                                  child: Stack(
-                                    alignment: Alignment.center,
-                                    children: [
-                                      SizedBox.expand(
-                                        child: CircularProgressIndicator(
-                                          value: summary.score / 100.0,
-                                          strokeWidth: 8,
-                                          backgroundColor: c.surface2,
-                                          color: scoreColor,
-                                          strokeCap: StrokeCap.round,
-                                        ),
-                                      ),
-                                      Text(
-                                        '${summary.score}',
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .titleLarge
-                                            ?.copyWith(
+                        Container(
+                          padding: const EdgeInsets.all(TalachabiSpace.lg),
+                          decoration: BoxDecoration(
+                            color: c.surface,
+                            borderRadius: BorderRadius.circular(18),
+                            border: Border.all(
+                              color: scoreColor.withValues(alpha: 0.35),
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: scoreColor.withValues(alpha: 0.12),
+                                blurRadius: 24,
+                                offset: const Offset(0, 6),
+                              ),
+                            ],
+                          ),
+                          child: Row(
+                            children: [
+                              RepaintBoundary(
+                                child: SizedBox(
+                                  width: 88,
+                                  height: 88,
+                                  child: TweenAnimationBuilder<double>(
+                                    tween: Tween<double>(
+                                      begin: 0,
+                                      end: summary.score / 100.0,
+                                    ),
+                                    duration: MediaQuery.disableAnimationsOf(
+                                      context,
+                                    )
+                                        ? Duration.zero
+                                        : const Duration(milliseconds: 520),
+                                    curve: Curves.easeOutCubic,
+                                    builder: (context, animatedValue, _) {
+                                      return Stack(
+                                        alignment: Alignment.center,
+                                        children: [
+                                          SizedBox.expand(
+                                            child: CircularProgressIndicator(
+                                              value: animatedValue,
+                                              strokeWidth: 8.5,
+                                              backgroundColor: c.surface2,
                                               color: scoreColor,
-                                              fontWeight: FontWeight.w700,
+                                              strokeCap: StrokeCap.round,
                                             ),
-                                      ),
-                                    ],
+                                          ),
+                                          Column(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Text(
+                                                '${(animatedValue * 100).round()}',
+                                                style: Theme.of(context)
+                                                    .textTheme
+                                                    .titleLarge
+                                                    ?.copyWith(
+                                                      color: scoreColor,
+                                                      fontWeight:
+                                                          FontWeight.w800,
+                                                    ),
+                                              ),
+                                              Text(
+                                                '/100',
+                                                style: Theme.of(context)
+                                                    .textTheme
+                                                    .bodySmall
+                                                    ?.copyWith(
+                                                      fontSize: 10.5,
+                                                      color: c.textMuted,
+                                                    ),
+                                              ),
+                                            ],
+                                          ),
+                                        ],
+                                      );
+                                    },
                                   ),
                                 ),
-                                const SizedBox(width: TalachabiSpace.lg),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        l10n.healthScoreLabel,
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .bodyMedium,
-                                      ),
+                              ),
+                              const SizedBox(width: TalachabiSpace.lg),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      l10n.healthScoreLabel,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodyMedium,
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      summary.weakItems.isEmpty &&
+                                              summary.reusedItems.isEmpty &&
+                                              summary.breachedItems.isEmpty
+                                          ? l10n.healthAllGoodTitle
+                                          : l10n.healthCountItems(
+                                              summary.weakItems.length +
+                                                  summary.reusedItems.length +
+                                                  summary.breachedItems.length,
+                                            ),
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .titleLarge,
+                                    ),
+                                    if (summary.weakItems.isEmpty &&
+                                        summary.reusedItems.isEmpty &&
+                                        summary.breachedItems.isEmpty) ...[
                                       const SizedBox(height: 4),
                                       Text(
-                                        summary.weakItems.isEmpty &&
-                                                summary.reusedItems.isEmpty &&
-                                                summary.breachedItems.isEmpty
-                                            ? l10n.healthAllGoodTitle
-                                            : l10n.healthCountItems(
-                                                summary.weakItems.length +
-                                                    summary.reusedItems.length +
-                                                    summary.breachedItems.length,
-                                              ),
+                                        l10n.healthAllGoodBody,
                                         style: Theme.of(context)
                                             .textTheme
-                                            .titleLarge,
+                                            .bodySmall,
                                       ),
-                                      if (summary.weakItems.isEmpty &&
-                                          summary.reusedItems.isEmpty &&
-                                          summary.breachedItems.isEmpty) ...[
-                                        const SizedBox(height: 4),
-                                        Text(
-                                          l10n.healthAllGoodBody,
-                                          style: Theme.of(context)
-                                              .textTheme
-                                              .bodySmall,
-                                        ),
-                                      ],
                                     ],
-                                  ),
+                                  ],
                                 ),
-                              ],
-                            ),
+                              ),
+                            ],
                           ),
+                        ),
+                        const SizedBox(height: TalachabiSpace.sm),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _HealthStatTile(
+                                icon: LucideIcons.shieldAlert,
+                                label: l10n.healthWeak,
+                                count: summary.weakItems.length,
+                                accent: summary.weakItems.isEmpty
+                                    ? c.success
+                                    : c.danger,
+                              ),
+                            ),
+                            const SizedBox(width: TalachabiSpace.xs),
+                            Expanded(
+                              child: _HealthStatTile(
+                                icon: LucideIcons.copy,
+                                label: l10n.healthReused,
+                                count: summary.reusedItems.length,
+                                accent: summary.reusedItems.isEmpty
+                                    ? c.success
+                                    : c.warning,
+                              ),
+                            ),
+                            const SizedBox(width: TalachabiSpace.xs),
+                            Expanded(
+                              child: _HealthStatTile(
+                                icon: LucideIcons.clock,
+                                label: l10n.healthOld,
+                                count: summary.oldItems.length,
+                                accent: summary.oldItems.isEmpty
+                                    ? c.success
+                                    : c.warning,
+                              ),
+                            ),
+                            const SizedBox(width: TalachabiSpace.xs),
+                            Expanded(
+                              child: _HealthStatTile(
+                                icon: LucideIcons.smartphone,
+                                label: l10n.healthMissing2fa,
+                                count: summary.missing2faItems.length,
+                                accent: summary.missing2faItems.isEmpty
+                                    ? c.success
+                                    : c.accent,
+                              ),
+                            ),
+                          ],
                         ),
                         const SizedBox(height: TalachabiSpace.md),
                         // Opt-in HIBP k-anonymity toggle card (OFF by default)
@@ -267,6 +358,68 @@ class _HealthScreenState extends ConsumerState<HealthScreen> {
                   ),
                 ),
               ),
+      ),
+    );
+  }
+}
+
+class _HealthStatTile extends StatelessWidget {
+  const _HealthStatTile({
+    required this.icon,
+    required this.label,
+    required this.count,
+    required this.accent,
+  });
+
+  final IconData icon;
+  final String label;
+  final int count;
+  final Color accent;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.tc;
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: 6,
+        vertical: TalachabiSpace.xs,
+      ),
+      decoration: BoxDecoration(
+        color: c.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: count > 0 ? accent.withValues(alpha: 0.35) : c.border,
+        ),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, size: 15, color: accent),
+              const SizedBox(width: 4),
+              Text(
+                '$count',
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                      color: count > 0 ? accent : c.text,
+                    ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 2),
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  fontSize: 10.5,
+                  color: c.textMuted,
+                ),
+          ),
+        ],
       ),
     );
   }

@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:core_crypto/core_crypto.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -31,11 +34,20 @@ class _GeneratorPanelState extends ConsumerState<GeneratorPanel> {
   PassphraseGenOptions _phraseOptions = const PassphraseGenOptions(wordCount: 5);
   String _generated = '';
   PasswordStrengthResult _strength = PasswordStrengthResult.empty;
+  double _regenTurns = 0;
+  bool _copiedFlash = false;
+  Timer? _copiedTimer;
 
   @override
   void initState() {
     super.initState();
     _generateSync();
+  }
+
+  @override
+  void dispose() {
+    _copiedTimer?.cancel();
+    super.dispose();
   }
 
   /// Generates a fresh CSPRNG secret + O(1) cryptographic strength in < 0.05 ms
@@ -56,7 +68,53 @@ class _GeneratorPanelState extends ConsumerState<GeneratorPanel> {
   }
 
   void _regenerate() {
-    setState(_generateSync);
+    HapticFeedback.lightImpact();
+    setState(() {
+      _regenTurns += 0.5;
+      _copiedFlash = false;
+      _generateSync();
+    });
+  }
+
+  /// Builds syntax-colored spans (letters = text, digits = teal accent, symbols = brass gold).
+  List<TextSpan> _buildColoredSecretSpans(String secret, TalachabiColors c) {
+    final baseStyle = TalachabiTypography.passwordMono(c, fontSize: 19);
+    if (secret.isEmpty) return const [];
+    final spans = <TextSpan>[];
+    final buf = StringBuffer();
+    Color? currentColor;
+
+    Color colorForCodeUnit(int code) {
+      if (code >= 48 && code <= 57) return c.accent; // 0-9
+      final isUpper = code >= 65 && code <= 90;
+      final isLower = code >= 97 && code <= 122;
+      if (isUpper || isLower) return c.text;
+      return c.primary; // symbols / separators
+    }
+
+    for (final code in secret.codeUnits) {
+      final col = colorForCodeUnit(code);
+      if (currentColor != null && col != currentColor) {
+        spans.add(
+          TextSpan(
+            text: buf.toString(),
+            style: baseStyle.copyWith(color: currentColor),
+          ),
+        );
+        buf.clear();
+      }
+      currentColor = col;
+      buf.writeCharCode(code);
+    }
+    if (buf.isNotEmpty) {
+      spans.add(
+        TextSpan(
+          text: buf.toString(),
+          style: baseStyle.copyWith(color: currentColor),
+        ),
+      );
+    }
+    return spans;
   }
 
   void _updatePasswordOptions(PasswordGenOptions nextOptions) {
@@ -75,6 +133,7 @@ class _GeneratorPanelState extends ConsumerState<GeneratorPanel> {
 
   Future<void> _copy() async {
     if (_generated.isEmpty) return;
+    HapticFeedback.lightImpact();
     final l10n = AppLocalizations.of(context);
     final timeout = ref.read(settingsProvider).clipboardTimeoutSeconds;
     await ref.read(platformSecurityProvider).copySensitive(
@@ -82,6 +141,11 @@ class _GeneratorPanelState extends ConsumerState<GeneratorPanel> {
           clearAfterSeconds: timeout,
         );
     if (!mounted) return;
+    _copiedTimer?.cancel();
+    setState(() => _copiedFlash = true);
+    _copiedTimer = Timer(const Duration(milliseconds: 1600), () {
+      if (mounted) setState(() => _copiedFlash = false);
+    });
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(l10n.copiedSensitiveNotice(timeout))),
     );
@@ -92,27 +156,49 @@ class _GeneratorPanelState extends ConsumerState<GeneratorPanel> {
     final c = context.tc;
     final l10n = AppLocalizations.of(context);
     final strength = _strength;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Monospaced generated preview card isolated in RepaintBoundary for 120 FPS slider scrubbing.
+        // Monospaced syntax-colored preview card isolated in RepaintBoundary for 120 FPS slider scrubbing.
         RepaintBoundary(
           child: Container(
             padding: const EdgeInsets.all(TalachabiSpace.md),
             decoration: BoxDecoration(
               color: c.surface,
-              borderRadius: BorderRadius.circular(TalachabiSpace.radiusCard),
-              border: Border.all(color: c.border),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: c.primary.withValues(alpha: 0.28),
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: c.primary.withValues(alpha: 0.07),
+                  blurRadius: 18,
+                  offset: const Offset(0, 6),
+                ),
+              ],
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                SelectableText(
-                  _generated,
-                  key: const Key('generator_preview_text'),
-                  style: TalachabiTypography.passwordMono(c, fontSize: 19),
-                  textAlign: TextAlign.center,
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: TalachabiSpace.sm,
+                    vertical: TalachabiSpace.md,
+                  ),
+                  decoration: BoxDecoration(
+                    color: c.surface2,
+                    borderRadius: BorderRadius.circular(
+                      TalachabiSpace.radiusCard,
+                    ),
+                    border: Border.all(color: c.border),
+                  ),
+                  child: SelectableText.rich(
+                    TextSpan(children: _buildColoredSecretSpans(_generated, c)),
+                    key: const Key('generator_preview_text'),
+                    textAlign: TextAlign.center,
+                  ),
                 ),
                 const SizedBox(height: TalachabiSpace.md),
                 StrengthMeterBar(result: strength, showDetails: false),
@@ -123,7 +209,12 @@ class _GeneratorPanelState extends ConsumerState<GeneratorPanel> {
                       child: OutlinedButton.icon(
                         key: const Key('generator_regenerate_button'),
                         onPressed: _regenerate,
-                        icon: const Icon(LucideIcons.refreshCw, size: 18),
+                        icon: AnimatedRotation(
+                          turns: reduceMotion ? 0 : _regenTurns,
+                          duration: const Duration(milliseconds: 260),
+                          curve: Curves.easeOutCubic,
+                          child: const Icon(LucideIcons.refreshCw, size: 18),
+                        ),
                         label: Text(l10n.regenerate),
                       ),
                     ),
@@ -132,8 +223,17 @@ class _GeneratorPanelState extends ConsumerState<GeneratorPanel> {
                       child: OutlinedButton.icon(
                         key: const Key('generator_copy_button'),
                         onPressed: _copy,
-                        icon: const Icon(LucideIcons.copy, size: 18),
-                        label: Text(l10n.copy),
+                        style: _copiedFlash
+                            ? OutlinedButton.styleFrom(
+                                foregroundColor: c.success,
+                                side: BorderSide(color: c.success),
+                              )
+                            : null,
+                        icon: Icon(
+                          _copiedFlash ? LucideIcons.check : LucideIcons.copy,
+                          size: 18,
+                        ),
+                        label: Text(_copiedFlash ? l10n.copied : l10n.copy),
                       ),
                     ),
                   ],

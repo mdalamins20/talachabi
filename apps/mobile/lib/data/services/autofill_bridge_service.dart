@@ -162,11 +162,13 @@ class MethodChannelAutofillBridge implements AutofillBridgeGateway {
   static AutofillPendingRequest? parsePayload(Map<String, dynamic> raw) {
     final mode = raw['mode'] as String?;
     final pkg = raw['packageName'] as String?;
+    final appName = raw['appName'] as String?;
     final webDomain = raw['webDomain'] as String?;
     final isBrowser = raw['isBrowser'] as bool? ?? false;
 
     final target = AutofillTarget(
       packageName: pkg,
+      appName: appName,
       webDomain: webDomain,
       isBrowser: isBrowser,
     );

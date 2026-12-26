@@ -308,6 +308,14 @@ void main() {
         RecoveryKeyCodec.decode(encoded.toLowerCase().replaceAll('-', ' ')),
         equals(raw),
       );
+      // Numbered PDF sheet copy-paste format (`01. XXXX 02. YYYY ... 13. ZZZZ`)
+      final groups = encoded.split('-');
+      final pdfCopied = [
+        for (var i = 0; i < groups.length; i++)
+          '${(i + 1).toString().padLeft(2, '0')}. ${groups[i]}',
+      ].join('  ');
+      expect(RecoveryKeyCodec.decode(pdfCopied), equals(raw));
+      expect(RecoveryKeyCodec.formatInput(pdfCopied), equals(encoded));
       expect(RecoveryKeyCodec.isValid(encoded), isTrue);
       expect(RecoveryKeyCodec.isValid('INVALID-KEY'), isFalse);
     });

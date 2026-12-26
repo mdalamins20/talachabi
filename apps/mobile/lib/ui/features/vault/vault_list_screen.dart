@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -30,9 +33,12 @@ class _VaultListScreenState extends ConsumerState<VaultListScreen> {
   String _query = '';
   _VaultFilter _filter = _VaultFilter.all;
   String? _selectedFolderId;
+  String? _recentlyCopiedId;
+  Timer? _copiedResetTimer;
 
   @override
   void dispose() {
+    _copiedResetTimer?.cancel();
     _searchController.dispose();
     _searchFocusNode.dispose();
     super.dispose();
@@ -55,6 +61,7 @@ class _VaultListScreenState extends ConsumerState<VaultListScreen> {
   Future<void> _quickCopyPassword(VaultItem item) async {
     final secret = _primarySecretForQuickCopy(item);
     if (secret.isEmpty) return;
+    HapticFeedback.lightImpact();
     final l10n = AppLocalizations.of(context);
     final timeout = ref.read(settingsProvider).clipboardTimeoutSeconds;
     await ref.read(platformSecurityProvider).copySensitive(
@@ -62,9 +69,39 @@ class _VaultListScreenState extends ConsumerState<VaultListScreen> {
           clearAfterSeconds: timeout,
         );
     if (!mounted) return;
+    _copiedResetTimer?.cancel();
+    setState(() => _recentlyCopiedId = item.id);
+    _copiedResetTimer = Timer(const Duration(milliseconds: 1600), () {
+      if (mounted) setState(() => _recentlyCopiedId = null);
+    });
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(l10n.copiedSensitiveNotice(timeout))),
     );
+  }
+
+  IconData _typeIcon(VaultItemType type) {
+    return switch (type) {
+      VaultItemType.login => LucideIcons.keyRound,
+      VaultItemType.card => LucideIcons.creditCard,
+      VaultItemType.note => LucideIcons.fileText,
+      VaultItemType.identity => LucideIcons.userCheck,
+      VaultItemType.wifi => LucideIcons.wifi,
+      VaultItemType.apiKey => LucideIcons.codeXml,
+      VaultItemType.folder => LucideIcons.folder,
+    };
+  }
+
+  int _countForFilter(List<VaultItem> source, _VaultFilter filter) {
+    return switch (filter) {
+      _VaultFilter.all => source.length,
+      _VaultFilter.logins =>
+        source.where((i) => i.type == VaultItemType.login).length,
+      _VaultFilter.cards =>
+        source.where((i) => i.type == VaultItemType.card).length,
+      _VaultFilter.notes =>
+        source.where((i) => i.type == VaultItemType.note).length,
+      _VaultFilter.favorites => source.where((i) => i.favorite).length,
+    };
   }
 
   Future<void> _showCreateFolderDialog() async {
@@ -211,10 +248,48 @@ class _VaultListScreenState extends ConsumerState<VaultListScreen> {
                 itemBuilder: (context, index) {
                   final (value, label) = filterDefs[index];
                   final selected = _filter == value;
+                  final count = _countForFilter(allItems, value);
                   return ChoiceChip(
-                    label: Text(label),
+                    showCheckmark: false,
+                    label: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(label),
+                        if (allItems.isNotEmpty) ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 1,
+                            ),
+                            decoration: BoxDecoration(
+                              color: selected
+                                  ? c.primary.withValues(alpha: 0.22)
+                                  : c.surface,
+                              borderRadius: BorderRadius.circular(
+                                TalachabiSpace.radiusPill,
+                              ),
+                            ),
+                            child: Text(
+                              '$count',
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .bodySmall
+                                  ?.copyWith(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    color: selected ? c.primary : c.textMuted,
+                                  ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
                     selected: selected,
-                    onSelected: (_) => setState(() => _filter = value),
+                    onSelected: (_) {
+                      HapticFeedback.selectionClick();
+                      setState(() => _filter = value);
+                    },
                   );
                 },
               ),
@@ -299,6 +374,7 @@ class _VaultListScreenState extends ConsumerState<VaultListScreen> {
                               VaultItemType.note => item.notes.split('\n').first,
                               VaultItemType.folder => '',
                             };
+                            final isCopied = _recentlyCopiedId == item.id;
                             return Card(
                               child: InkWell(
                                 borderRadius: BorderRadius.circular(
@@ -313,7 +389,36 @@ class _VaultListScreenState extends ConsumerState<VaultListScreen> {
                                   ),
                                   child: Row(
                                     children: [
-                                      ItemAvatar(title: item.title),
+                                      Stack(
+                                        clipBehavior: Clip.none,
+                                        children: [
+                                          Hero(
+                                            tag: 'vault_avatar_${item.id}',
+                                            child: ItemAvatar(title: item.title),
+                                          ),
+                                          Positioned(
+                                            right: -3,
+                                            bottom: -3,
+                                            child: Container(
+                                              width: 18,
+                                              height: 18,
+                                              decoration: BoxDecoration(
+                                                color: c.surface,
+                                                shape: BoxShape.circle,
+                                                border: Border.all(
+                                                  color: c.border,
+                                                  width: 1,
+                                                ),
+                                              ),
+                                              child: Icon(
+                                                _typeIcon(item.type),
+                                                size: 10,
+                                                color: c.accent,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
                                       const SizedBox(width: TalachabiSpace.sm),
                                       Expanded(
                                         child: Column(
@@ -361,10 +466,32 @@ class _VaultListScreenState extends ConsumerState<VaultListScreen> {
                                           button: true,
                                           child: IconButton(
                                             tooltip: l10n.copy,
-                                            icon: Icon(
-                                              LucideIcons.copy,
-                                              size: 20,
-                                              color: c.textMuted,
+                                            icon: AnimatedSwitcher(
+                                              duration: const Duration(
+                                                milliseconds: 180,
+                                              ),
+                                              transitionBuilder: (child, anim) =>
+                                                  ScaleTransition(
+                                                scale: anim,
+                                                child: child,
+                                              ),
+                                              child: isCopied
+                                                  ? Icon(
+                                                      LucideIcons.check,
+                                                      key: const ValueKey(
+                                                        'copied',
+                                                      ),
+                                                      size: 20,
+                                                      color: c.success,
+                                                    )
+                                                  : Icon(
+                                                      LucideIcons.copy,
+                                                      key: const ValueKey(
+                                                        'copy',
+                                                      ),
+                                                      size: 20,
+                                                      color: c.textMuted,
+                                                    ),
                                             ),
                                             onPressed: () =>
                                                 _quickCopyPassword(item),

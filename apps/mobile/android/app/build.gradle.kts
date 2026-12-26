@@ -97,4 +97,5 @@ flutter {
 
 dependencies {
     implementation("androidx.autofill:autofill:1.1.0")
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 }

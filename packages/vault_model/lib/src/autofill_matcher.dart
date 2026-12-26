@@ -7,17 +7,21 @@ import 'vault_item.dart';
 class AutofillTarget {
   const AutofillTarget({
     this.packageName,
+    this.appName,
     this.webDomain,
     this.isBrowser = false,
   });
 
   final String? packageName;
+  final String? appName;
   final String? webDomain;
   final bool isBrowser;
 
   String get displayTarget {
     final domain = webDomain?.trim();
     if (domain != null && domain.isNotEmpty) return domain;
+    final label = appName?.trim();
+    if (label != null && label.isNotEmpty) return label;
     return packageName?.trim() ?? '';
   }
 
@@ -120,6 +124,15 @@ class AutofillMatcher {
     'com.paypal.android.p2pmobile': {'paypal.com'},
     'com.bkash.customerapp': {'bkash.com'},
     'com.konasl.nagad': {'nagad.com.bd'},
+    'com.daraz.android': {'daraz.com.bd', 'daraz.com'},
+    'com.pathao.user': {'pathao.com'},
+    'com.global.foodpanda.android': {'foodpanda.com.bd', 'foodpanda.com'},
+    'com.ubercab': {'uber.com'},
+    'com.zhiliaoapp.musically': {'tiktok.com'},
+    'com.ss.android.ugc.trill': {'tiktok.com'},
+    'org.telegram.messenger': {'telegram.org'},
+    'notion.id': {'notion.so'},
+    'com.gitlab.android': {'gitlab.com'},
   };
 
   static bool isKnownBrowser(String? packageName) {

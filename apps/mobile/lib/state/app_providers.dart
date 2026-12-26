@@ -17,6 +17,7 @@ import '../data/services/desktop_google_oauth_service.dart';
 import '../data/services/hibp_breach_service.dart';
 import '../data/services/local_vault_storage.dart';
 import '../data/services/platform_security_service.dart';
+import '../data/services/qr_pairing_service.dart';
 import '../data/services/recovery_pdf_service.dart';
 import '../data/services/settings_storage_service.dart';
 import '../domain/models/app_settings.dart';
@@ -56,6 +57,10 @@ final biometricKeyServiceProvider = Provider<BiometricKeyService>(
 
 final recoveryPdfServiceProvider = Provider<RecoveryPdfService>(
   (ref) => const RecoveryPdfService(),
+);
+
+final qrPairingServiceProvider = Provider<QrPairingService>(
+  (ref) => QrPairingService(crypto: ref.watch(coreCryptoProvider)),
 );
 
 final hibpBreachServiceProvider = Provider<HibpBreachService>(
@@ -269,8 +274,17 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
   Timer? _idleTimer;
   DateTime? _backgroundedAt;
   DateTime? _lastActivityResetAt;
+  DateTime? _lastAuthenticatedAt;
   int _sessionEpoch = 0;
   bool _disposed = false;
+
+  /// True for 45 seconds immediately after unlocking via Master Password or Biometrics,
+  /// allowing Android Autofill to avoid asking for a redundant second prompt.
+  bool get recentlyAuthenticatedForAutofill {
+    final ts = _lastAuthenticatedAt;
+    if (ts == null) return false;
+    return DateTime.now().difference(ts) <= const Duration(seconds: 45);
+  }
 
   /// Exposed strictly for [SyncController] within the app layer.
   VaultEnvelope? get activeEnvelope => _envelope;
@@ -442,6 +456,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       _disposeKeyMaterial();
       _vaultKey = unlocked.vaultKey;
       _envelope = unlocked.envelope;
+      _lastAuthenticatedAt = DateTime.now();
       await _persistSealPublicKey(unlocked.vaultKey);
 
       final bioEnabled = ref.read(settingsProvider).biometricEnabled;
@@ -494,6 +509,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       _disposeKeyMaterial();
       _vaultKey = unlocked.vaultKey;
       _envelope = unlocked.envelope;
+      _lastAuthenticatedAt = DateTime.now();
       await _persistSealPublicKey(unlocked.vaultKey);
 
       state = state.copyWith(
@@ -546,6 +562,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       _disposeKeyMaterial();
       _vaultKey = unlocked.vaultKey;
       _envelope = unlocked.envelope;
+      _lastAuthenticatedAt = DateTime.now();
       await _persistSealPublicKey(unlocked.vaultKey);
 
       state = state.copyWith(
@@ -567,6 +584,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
   void lock() {
     _idleTimer?.cancel();
     _lastActivityResetAt = null;
+    _lastAuthenticatedAt = null;
     _sessionEpoch++;
     PasswordStrengthEvaluator.clearCache();
     _disposeKeyMaterial();
@@ -858,16 +876,13 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
   Future<bool> sealPendingAutofillSave(AutofillSaveRequest req) async {
     final pubB64 = await ref.read(localVaultStorageProvider).readSealPublicKey();
     if (pubB64 == null || pubB64.isEmpty) return false;
+    final canonical = req.target.canonicalUrl;
     final payload = jsonEncode(<String, dynamic>{
       'title': req.target.displayTarget,
       'username': req.username,
       'password': req.password,
       'urls': <String>[
-        if (req.target.webDomain != null && req.target.webDomain!.isNotEmpty)
-          'https://${req.target.webDomain}'
-        else if (req.target.packageName != null &&
-            req.target.packageName!.isNotEmpty)
-          'androidapp://${req.target.packageName}',
+        if (canonical.isNotEmpty) canonical,
       ],
       'capturedAt': DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000,
     });
@@ -875,8 +890,56 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
           publicKey: base64Decode(pubB64),
           jsonPayload: payload,
         );
-    await ref.read(localVaultStorageProvider).appendSealedPendingLogin(sealed);
+      await ref.read(localVaultStorageProvider).appendSealedPendingLogin(sealed);
     return true;
+  }
+
+  /// Target Device: Persists a QR-paired encrypted vault locally and unlocks immediately
+  /// in RAM with the transferred Vault Key (no Gmail login required!).
+  Future<void> completeQrLogin(PairedVaultTransfer transfer) async {
+    final storage = ref.read(localVaultStorageProvider);
+    final repo = ref.read(vaultRepositoryProvider);
+
+    await storage.writeEnvelope(transfer.envelope);
+    final unlocked = await repo.unlockWithVaultKey(vaultKey: transfer.vaultKey);
+
+    _sessionEpoch++;
+    _disposeKeyMaterial();
+    _vaultKey = unlocked.vaultKey;
+    _envelope = unlocked.envelope;
+    _lastAuthenticatedAt = DateTime.now();
+    await _persistSealPublicKey(unlocked.vaultKey);
+    await ref.read(settingsProvider.notifier).completeOnboarding();
+
+    state = state.copyWith(
+      phase: VaultSessionPhase.unlocked,
+      items: unlocked.items,
+      isBusy: false,
+      failedAttempts: 0,
+      lockoutUntil: null,
+    );
+    _resetIdleTimer();
+  }
+
+  /// Mobile Approver: Seals the active encrypted vault + active VK to the target
+  /// device's X25519 public key and sends ONLY ciphertext through the ephemeral relay.
+  Future<void> approveQrPairing(QrPairingRequest request) async {
+    final env = _envelope;
+    final vkCopy = cloneActiveVaultKey();
+    if (env == null || vkCopy == null) {
+      throw StateError('Vault must be unlocked to link a device.');
+    }
+    try {
+      final email = ref.read(syncStatusProvider).accountEmail;
+      await ref.read(qrPairingServiceProvider).approvePairing(
+            request: request,
+            envelope: env,
+            vaultKey: vkCopy,
+            accountEmail: email,
+          );
+    } finally {
+      vkCopy.dispose();
+    }
   }
 
   /// Unseals any logins saved without password while locked, saves them into the

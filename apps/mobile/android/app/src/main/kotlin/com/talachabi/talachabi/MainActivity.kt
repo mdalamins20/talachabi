@@ -20,6 +20,8 @@ import android.view.autofill.AutofillValue
 import android.widget.RemoteViews
 import androidx.annotation.RequiresApi
 import androidx.core.content.FileProvider
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 import com.talachabi.talachabi.autofill.PendingAutofillSaveHolder
 import com.talachabi.talachabi.autofill.TalachabiAutofillService
 import io.flutter.embedding.android.FlutterFragmentActivity
@@ -32,10 +34,21 @@ class MainActivity : FlutterFragmentActivity() {
     companion object {
         private const val SECURITY_CHANNEL = "com.talachabi/security"
         private const val AUTOFILL_CHANNEL = "com.talachabi/autofill"
+        private const val QR_SCANNER_CHANNEL = "com.talachabi/qr_scanner"
+    }
+
+    private var pendingQrScanResult: MethodChannel.Result? = null
+    private val qrScanLauncher = registerForActivityResult(ScanContract()) { scanResult ->
+        val pending = pendingQrScanResult
+        pendingQrScanResult = null
+        if (pending != null) {
+            pending.success(scanResult.contents)
+        }
     }
 
     private data class ActiveFillRequest(
         val packageName: String,
+        val appName: String?,
         val webDomain: String?,
         val isBrowser: Boolean,
         val usernameId: AutofillId?,
@@ -217,6 +230,32 @@ class MainActivity : FlutterFragmentActivity() {
             }
         }
 
+        MethodChannel(messenger, QR_SCANNER_CHANNEL).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "scanQrCode" -> {
+                    if (pendingQrScanResult != null) {
+                        result.success(null)
+                        return@setMethodCallHandler
+                    }
+                    pendingQrScanResult = result
+                    try {
+                        val options = ScanOptions().apply {
+                            setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                            setPrompt("Scan Talachabi QR code")
+                            setBeepEnabled(false)
+                            setOrientationLocked(true)
+                            setBarcodeImageEnabled(false)
+                        }
+                        qrScanLauncher.launch(options)
+                    } catch (_: Exception) {
+                        pendingQrScanResult = null
+                        result.success(null)
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
+
         MethodChannel(messenger, "$packageName/updater").setMethodCallHandler { call, result ->
             try {
                 when (call.method) {
@@ -367,6 +406,9 @@ class MainActivity : FlutterFragmentActivity() {
                     val pkg = intent.getStringExtra(TalachabiAutofillService.EXTRA_PACKAGE_NAME)
                         ?.trim()
                         .orEmpty()
+                    val appName = intent.getStringExtra(TalachabiAutofillService.EXTRA_APP_NAME)
+                        ?.trim()
+                        ?.takeIf { it.isNotEmpty() }
                     val webDomain = intent.getStringExtra(TalachabiAutofillService.EXTRA_WEB_DOMAIN)
                         ?.trim()
                         ?.takeIf { it.isNotEmpty() }
@@ -385,6 +427,7 @@ class MainActivity : FlutterFragmentActivity() {
                     if (pkg.isNotEmpty() && (usernameId != null || passwordId != null)) {
                         activeFillRequest = ActiveFillRequest(
                             packageName = pkg,
+                            appName = appName,
                             webDomain = webDomain,
                             isBrowser = isBrowser,
                             usernameId = usernameId,
@@ -411,6 +454,7 @@ class MainActivity : FlutterFragmentActivity() {
             return mapOf(
                 "mode" to "fill",
                 "packageName" to fill.packageName,
+                "appName" to fill.appName,
                 "webDomain" to fill.webDomain,
                 "isBrowser" to fill.isBrowser,
                 "hasUsernameField" to (fill.usernameId != null),
@@ -424,6 +468,7 @@ class MainActivity : FlutterFragmentActivity() {
             return mapOf(
                 "mode" to "save",
                 "packageName" to saved.packageName,
+                "appName" to saved.appName,
                 "webDomain" to saved.webDomain,
                 "isBrowser" to saved.isBrowser,
                 "username" to saved.username,

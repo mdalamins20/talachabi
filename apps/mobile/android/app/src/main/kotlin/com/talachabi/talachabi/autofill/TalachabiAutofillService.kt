@@ -36,10 +36,20 @@ class TalachabiAutofillService : AutofillService() {
         const val ACTION_AUTOFILL_SAVE = "com.talachabi.action.AUTOFILL_SAVE"
 
         const val EXTRA_PACKAGE_NAME = "autofill_package_name"
+        const val EXTRA_APP_NAME = "autofill_app_name"
         const val EXTRA_WEB_DOMAIN = "autofill_web_domain"
         const val EXTRA_IS_BROWSER = "autofill_is_browser"
         const val EXTRA_USERNAME_ID = "autofill_username_id"
         const val EXTRA_PASSWORD_ID = "autofill_password_id"
+    }
+
+    private fun resolveAppName(pkg: String): String? {
+        return try {
+            val info = packageManager.getApplicationInfo(pkg, 0)
+            packageManager.getApplicationLabel(info)?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     override fun onFillRequest(
@@ -53,22 +63,19 @@ class TalachabiAutofillService : AutofillService() {
                 return
             }
 
-            val latestContext = request.fillContexts.lastOrNull()
-            val structure = latestContext?.structure
-            if (structure == null) {
-                callback.onSuccess(null)
-                return
-            }
-
-            val form = AutofillStructureParser.parse(structure)
+            val form = AutofillStructureParser.parseAll(
+                request.fillContexts.mapNotNull { it.structure },
+            )
             if (form == null) {
                 callback.onSuccess(null)
                 return
             }
 
+            val appName = if (!form.isBrowser) resolveAppName(form.packageName) else null
             val authIntent = Intent(this, MainActivity::class.java).apply {
                 action = ACTION_AUTOFILL_FILL
                 putExtra(EXTRA_PACKAGE_NAME, form.packageName)
+                putExtra(EXTRA_APP_NAME, appName)
                 putExtra(EXTRA_WEB_DOMAIN, form.webDomain)
                 putExtra(EXTRA_IS_BROWSER, form.isBrowser)
                 putExtra(EXTRA_USERNAME_ID, form.usernameId)
@@ -89,9 +96,9 @@ class TalachabiAutofillService : AutofillService() {
                 pendingFlags,
             )
 
-            val targetLabel = form.webDomain ?: form.packageName
+            val targetLabel = form.webDomain ?: appName ?: form.packageName
             val presentation = RemoteViews(packageName, R.layout.autofill_item).apply {
-                setTextViewText(R.id.autofill_title, "Unlock Talachabi")
+                setTextViewText(R.id.autofill_title, "Talachabi")
                 setTextViewText(R.id.autofill_subtitle, targetLabel)
             }
 
@@ -154,9 +161,9 @@ class TalachabiAutofillService : AutofillService() {
 
     override fun onSaveRequest(request: SaveRequest, callback: SaveCallback) {
         try {
-            val latestContext = request.fillContexts.lastOrNull()
-            val structure = latestContext?.structure
-            val form = structure?.let { AutofillStructureParser.parse(it) }
+            val form = AutofillStructureParser.parseAll(
+                request.fillContexts.mapNotNull { it.structure },
+            )
 
             val username = form?.usernameValue?.trim().orEmpty()
             val password = form?.passwordValue.orEmpty()
@@ -166,9 +173,12 @@ class TalachabiAutofillService : AutofillService() {
                 return
             }
 
+            val appName = if (!form.isBrowser) resolveAppName(form.packageName) else null
+
             // Keep captured secrets strictly in ephemeral RAM; never put password in Intent extras!
             PendingAutofillSaveHolder.store(
                 packageName = form.packageName,
+                appName = appName,
                 webDomain = form.webDomain,
                 isBrowser = form.isBrowser,
                 username = username,

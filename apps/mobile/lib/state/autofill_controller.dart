@@ -86,11 +86,13 @@ class AutofillController extends Notifier<AutofillState> {
     return AutofillMatcher.findMatches(allItems, req.target);
   }
 
-  /// Double-checks domain/package match, enforces biometric prompt if available on device,
-  /// and delivers the selected login to Android's Autofill Dataset.
+  /// Double-checks domain/package match, enforces biometric prompt if available on device
+  /// (unless [skipRedundantBiometric] is true because the user JUST authenticated to unlock
+  /// for this autofill request), and delivers the selected login to Android's Autofill Dataset.
   Future<AutofillFillOutcome> authenticateAndFill({
     required VaultItem item,
     required String biometricReason,
+    bool skipRedundantBiometric = false,
   }) async {
     final req = state.pendingRequest;
     if (req is! AutofillFillRequest) return AutofillFillOutcome.cancelled;
@@ -101,13 +103,16 @@ class AutofillController extends Notifier<AutofillState> {
       return AutofillFillOutcome.domainMismatchBlocked;
     }
 
-    // Spec Phase 3: Biometric prompt before filling whenever device supports biometrics.
-    final bio = ref.read(biometricKeyServiceProvider);
-    if (await bio.isBiometricAvailable()) {
-      final ok = await bio.verifyBiometricPresence(
-        localizedReason: biometricReason,
-      );
-      if (!ok) return AutofillFillOutcome.biometricRejected;
+    // Spec Phase 3: Biometric prompt before filling whenever device supports biometrics,
+    // without forcing a redundant second prompt seconds after the user already unlocked.
+    if (!skipRedundantBiometric) {
+      final bio = ref.read(biometricKeyServiceProvider);
+      if (await bio.isBiometricAvailable()) {
+        final ok = await bio.verifyBiometricPresence(
+          localizedReason: biometricReason,
+        );
+        if (!ok) return AutofillFillOutcome.biometricRejected;
+      }
     }
 
     final login = item.login;

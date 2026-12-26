@@ -9,6 +9,8 @@ import '../../features/create_vault/create_vault_screen.dart';
 import '../../features/generator/generator_screen.dart';
 import '../../features/health/health_screen.dart';
 import '../../features/onboarding/onboarding_screen.dart';
+import '../../features/qr_login/qr_login_panel.dart';
+import '../../features/qr_login/qr_scanner_screen.dart';
 import '../../features/recovery_key/recovery_key_screen.dart';
 import '../../features/settings/settings_screen.dart';
 import '../../features/splash/splash_screen.dart';
@@ -87,12 +89,17 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         case VaultSessionPhase.loading:
           return loc == '/splash' ? null : '/splash';
         case VaultSessionPhase.noVault:
-          if (loc == '/onboarding' || loc == '/create-vault') return null;
+          if (loc == '/onboarding' ||
+              loc == '/create-vault' ||
+              loc == '/qr-login') {
+            return null;
+          }
           return settings.onboardingCompleted ? '/create-vault' : '/onboarding';
         case VaultSessionPhase.awaitingRecoveryConfirmation:
           return loc == '/recovery-key' ? null : '/recovery-key';
         case VaultSessionPhase.locked:
-          return loc == '/unlock' ? null : '/unlock';
+          if (loc == '/unlock' || loc == '/qr-login') return null;
+          return '/unlock';
         case VaultSessionPhase.unlocked:
           final autofill = ref.read(autofillProvider);
           if (autofill.hasPendingFill) {
@@ -106,6 +113,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
               loc == '/create-vault' ||
               loc == '/recovery-key' ||
               loc == '/unlock' ||
+              loc == '/qr-login' ||
               loc == '/autofill-pick') {
             return '/vault';
           }
@@ -146,6 +154,20 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         pageBuilder: (context, state) => _talachabiPage(
           key: state.pageKey,
           child: const UnlockScreen(),
+        ),
+      ),
+      GoRoute(
+        path: '/qr-login',
+        pageBuilder: (context, state) => _talachabiPage(
+          key: state.pageKey,
+          child: const QrLoginScreen(),
+        ),
+      ),
+      GoRoute(
+        path: '/qr-scan',
+        pageBuilder: (context, state) => _talachabiPage(
+          key: state.pageKey,
+          child: const QrScannerScreen(),
         ),
       ),
       GoRoute(

@@ -7,6 +7,7 @@ import {
   type PasswordGenOptions,
 } from '../crypto/coreCrypto';
 import { STRINGS } from '../shared/i18n';
+import { QrLoginBox } from '../shared/QrLoginBox';
 import type {
   PopupStateSnapshot,
   RuntimeRequest,
@@ -62,6 +63,7 @@ export function App() {
   } | null>(null);
   const [tab, setTab] = useState<TabKey>('vault');
   const [toast, setToast] = useState<string | null>(null);
+  const [showCreateForm, setShowCreateForm] = useState(false);
 
   // Auth / Creation state
   const [masterPw, setMasterPw] = useState('');
@@ -443,83 +445,45 @@ export function App() {
           ) : null}
 
           <div style={{ textAlign: 'center', paddingTop: 6 }}>
-            <img src="./icons/talachabi.svg" width={54} height={54} alt="" />
-            <h2 style={{ fontSize: 18, marginTop: 8 }}>
-              {snapshot.hasVault ? t.unlockTitle : t.createVaultTitle}
+            <img src="./icons/talachabi.svg" width={48} height={48} alt="" />
+            <h2 style={{ fontSize: 17, marginTop: 6 }}>
+              {snapshot.hasVault
+                ? t.unlockTitle
+                : showCreateForm
+                  ? t.createVaultTitle
+                  : (locale === 'bn' ? 'তালাচাবি এক্সটেনশন' : 'Talachabi Extension')}
             </h2>
             <p className="muted">
               {snapshot.accountEmail ?? t.tagline}
             </p>
           </div>
 
-          <input
-            type="password"
-            className="input mono"
-            placeholder={t.masterPassword}
-            value={masterPw}
-            onChange={(e) => setMasterPw(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && snapshot.hasVault) void handleUnlock();
-            }}
-          />
-
-          {!snapshot.hasVault && (
+          {!snapshot.hasVault && !showCreateForm ? (
             <>
-              <div>
-                <div className="strength-bars">
-                  {[0, 1, 2, 3, 4].map((idx) => (
-                    <div
-                      key={idx}
-                      className="strength-seg"
-                      style={{
-                        background:
-                          masterPw && idx <= createStrength.score
-                            ? STRENGTH_COLORS[createStrength.score]
-                            : undefined,
-                      }}
-                    />
-                  ))}
-                </div>
-                {masterPw && (
-                  <div className="row-between" style={{ marginTop: 4 }}>
-                    <span
-                      style={{
-                        fontSize: 12,
-                        fontWeight: 600,
-                        color: STRENGTH_COLORS[createStrength.score],
-                      }}
-                    >
-                      {t.strengthLabels[createStrength.score]}
-                    </span>
-                    <span className="muted">{createStrength.crackTimeDisplay}</span>
-                  </div>
-                )}
-              </div>
-              <input
-                type="password"
-                className="input mono"
-                placeholder={t.confirmPassword}
-                value={confirmPw}
-                onChange={(e) => setConfirmPw(e.target.value)}
+              <QrLoginBox
+                deviceLabel="Chrome Extension"
+                locale={locale}
+                qrSize={170}
+                onPaired={async ({ envelope, vkB64, accountEmail }) => {
+                  const res = await sendRuntime<PopupStateSnapshot>({
+                    type: 'COMPLETE_QR_LOGIN',
+                    envelopeJson: JSON.stringify(envelope),
+                    vkB64,
+                    accountEmail,
+                  });
+                  if (res.ok && res.data) {
+                    setSnapshot(res.data);
+                    showToast(
+                      locale === 'bn'
+                        ? '✓ QR লগইন সম্পন্ন!'
+                        : '✓ Linked via QR!',
+                    );
+                  } else {
+                    setAuthError(res.error ?? 'QR login failed');
+                  }
+                }}
               />
-              <div className="warning-card">{t.warningNoReset}</div>
-            </>
-          )}
-
-          {authError && <p className="error-text">{authError}</p>}
-
-          <button
-            className="btn btn-primary"
-            disabled={busy}
-            onClick={() =>
-              void (snapshot.hasVault ? handleUnlock() : handleCreateVault())
-            }
-          >
-            {snapshot.hasVault ? t.unlockBtn : t.createVaultBtn}
-          </button>
-
-          {!snapshot.hasVault && (
-            <>
+              {authError && <p className="error-text">{authError}</p>}
               <button
                 className="btn btn-outline"
                 disabled={busy}
@@ -539,6 +503,100 @@ export function App() {
               >
                 {t.restoreDriveBtn}
               </button>
+              <button
+                className="btn btn-outline"
+                disabled={busy}
+                onClick={() => setShowCreateForm(true)}
+              >
+                {t.createVaultBtn}
+              </button>
+            </>
+          ) : (
+            <>
+              <input
+                type="password"
+                className="input mono"
+                placeholder={t.masterPassword}
+                value={masterPw}
+                onChange={(e) => setMasterPw(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && snapshot.hasVault) void handleUnlock();
+                }}
+              />
+
+              {!snapshot.hasVault && (
+                <>
+                  <div>
+                    <div className="strength-bars">
+                      {[0, 1, 2, 3, 4].map((idx) => (
+                        <div
+                          key={idx}
+                          className="strength-seg"
+                          style={{
+                            background:
+                              masterPw && idx <= createStrength.score
+                                ? STRENGTH_COLORS[createStrength.score]
+                                : undefined,
+                          }}
+                        />
+                      ))}
+                    </div>
+                    {masterPw && (
+                      <div className="row-between" style={{ marginTop: 4 }}>
+                        <span
+                          style={{
+                            fontSize: 12,
+                            fontWeight: 600,
+                            color: STRENGTH_COLORS[createStrength.score],
+                          }}
+                        >
+                          {t.strengthLabels[createStrength.score]}
+                        </span>
+                        <span className="muted">
+                          {createStrength.crackTimeDisplay}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                  <input
+                    type="password"
+                    className="input mono"
+                    placeholder={t.confirmPassword}
+                    value={confirmPw}
+                    onChange={(e) => setConfirmPw(e.target.value)}
+                  />
+                  <div className="warning-card">{t.warningNoReset}</div>
+                </>
+              )}
+
+              {authError && <p className="error-text">{authError}</p>}
+
+              <button
+                className="btn btn-primary"
+                disabled={busy}
+                onClick={() =>
+                  void (snapshot.hasVault ? handleUnlock() : handleCreateVault())
+                }
+              >
+                {snapshot.hasVault ? t.unlockBtn : t.createVaultBtn}
+              </button>
+
+              {!snapshot.hasVault && (
+                <button
+                  className="btn btn-outline"
+                  disabled={busy}
+                  onClick={() => setShowCreateForm(false)}
+                >
+                  {locale === 'bn'
+                    ? '← QR কোড লগইনে ফিরে যান'
+                    : '← Back to QR Login'}
+                </button>
+              )}
+            </>
+          )}
+
+          {!snapshot.hasVault && (
+            <>
               <button
                 className="btn btn-outline"
                 disabled={busy}

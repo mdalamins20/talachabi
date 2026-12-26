@@ -311,11 +311,35 @@ class CoreCrypto {
   }) {
     final kp = derivePendingSaveKeyPair(vaultKey);
     try {
+      return unsealWithKeyPair(
+        keyPair: kp,
+        base64Ciphertext: base64Ciphertext,
+      );
+    } finally {
+      kp.secretKey.dispose();
+    }
+  }
+
+  /// Generates a fresh, one-time ephemeral X25519 keypair in RAM for QR device pairing.
+  KeyPair generateEphemeralBoxKeyPair() => _sodium.crypto.box.keyPair();
+
+  /// Generates a 192-bit (24-byte) URL-safe random session token (32 chars) for QR pairing.
+  String generatePairingSessionId() {
+    final raw = _sodium.randombytes.buf(24);
+    return base64UrlEncode(raw).replaceAll('=', '');
+  }
+
+  /// Unseals a Base64 `crypto_box_seal` ciphertext using an ephemeral X25519 [keyPair].
+  String unsealWithKeyPair({
+    required KeyPair keyPair,
+    required String base64Ciphertext,
+  }) {
+    try {
       final ct = base64Decode(base64Ciphertext);
       final plaintext = _sodium.crypto.box.sealOpen(
         cipherText: ct,
-        publicKey: kp.publicKey,
-        secretKey: kp.secretKey,
+        publicKey: keyPair.publicKey,
+        secretKey: keyPair.secretKey,
       );
       try {
         return utf8.decode(plaintext);
@@ -324,10 +348,8 @@ class CoreCrypto {
       }
     } on SodiumException {
       throw const AuthenticationFailedException(
-        'Failed to unseal pending login payload.',
+        'Failed to unseal paired vault payload.',
       );
-    } finally {
-      kp.secretKey.dispose();
     }
   }
 

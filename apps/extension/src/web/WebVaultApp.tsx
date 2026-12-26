@@ -11,6 +11,7 @@ import {
   deriveKek,
   encodeRecoveryKey,
   encryptItemJson,
+  fromBase64,
   generatePassphrase,
   generatePassword,
   getSodium,
@@ -26,6 +27,7 @@ import {
 } from '../crypto/coreCrypto';
 import { DriveSyncError, GoogleDriveAppDataClient } from '../sync/driveClient';
 import { syncVaultWithDrive } from '../sync/syncEngine';
+import { QrLoginBox } from '../shared/QrLoginBox';
 import { evaluatePasswordStrength } from '../vault/strength';
 import type {
   EncryptedVaultItem,
@@ -150,6 +152,7 @@ export function WebVaultApp() {
   const [confirmPw, setConfirmPw] = useState('');
   const [recoveryInput, setRecoveryInput] = useState('');
   const [showRecoveryUnlock, setShowRecoveryUnlock] = useState(false);
+  const [showCreateForm, setShowCreateForm] = useState(false);
   const [oneTimeRecovery, setOneTimeRecovery] = useState<string | null>(null);
   const [recoverySaved, setRecoverySaved] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -771,9 +774,13 @@ export function WebVaultApp() {
               ? isBn
                 ? 'ভল্ট আনলক করুন'
                 : 'Unlock Your Vault'
-              : isBn
-                ? 'নতুন ভল্ট তৈরি করুন'
-                : 'Create Your Vault'}
+              : showCreateForm
+                ? isBn
+                  ? 'নতুন ভল্ট তৈরি করুন'
+                  : 'Create Your Vault'
+                : isBn
+                  ? 'তালাচাবি ওয়েব ভল্ট'
+                  : 'Talachabi Web Vault'}
           </h1>
           <p className="wv-muted">
             {accountEmail
@@ -783,7 +790,48 @@ export function WebVaultApp() {
                 : 'Zero-knowledge Argon2id + XChaCha20-Poly1305 directly in your browser.'}
           </p>
 
-          {!showRecoveryUnlock ? (
+          {!envelope && !showCreateForm ? (
+            <>
+              <QrLoginBox
+                deviceLabel="Talachabi Web"
+                locale={locale}
+                qrSize={204}
+                onPaired={async ({ envelope: pairedEnv, vkB64, accountEmail: pairedEmail }) => {
+                  const sodium = await getSodium();
+                  const vk = fromBase64(sodium, vkB64);
+                  writeStoredEnvelope(pairedEnv);
+                  setEnvelope(pairedEnv);
+                  zeroBytes(vkRef.current);
+                  vkRef.current = vk;
+                  if (pairedEmail) {
+                    localStorage.setItem(STORAGE_EMAIL_KEY, pairedEmail);
+                    setAccountEmail(pairedEmail);
+                  }
+                  setItems(await decryptActiveItems(sodium, pairedEnv, vk));
+                  setUnlocked(true);
+                  showToast(
+                    isBn
+                      ? '✓ QR কোড দিয়ে সফলভাবে লগইন হয়েছে!'
+                      : '✓ Logged in securely via QR!',
+                  );
+                }}
+              />
+              <button
+                className="wv-btn wv-btn-outline"
+                onClick={() => void handleGoogleSignIn()}
+              >
+                {isBn
+                  ? '☁ Google Drive দিয়ে লগইন / রিস্টোর (ঐচ্ছিক)'
+                  : '☁ Sign in with Google Drive (Optional)'}
+              </button>
+              <button
+                className="wv-btn wv-btn-outline"
+                onClick={() => setShowCreateForm(true)}
+              >
+                {isBn ? 'নতুন লোকাল ভল্ট তৈরি করুন' : 'Create New Local Vault'}
+              </button>
+            </>
+          ) : !showRecoveryUnlock ? (
             <>
               <input
                 type="password"
@@ -826,6 +874,14 @@ export function WebVaultApp() {
                       ? 'ভল্ট তৈরি করুন'
                       : 'Create Vault'}
               </button>
+              {!envelope && (
+                <button
+                  className="wv-btn wv-btn-outline"
+                  onClick={() => setShowCreateForm(false)}
+                >
+                  {isBn ? '← QR কোড লগইনে ফিরে যান' : '← Back to QR Login'}
+                </button>
+              )}
             </>
           ) : (
             <>
@@ -862,7 +918,7 @@ export function WebVaultApp() {
             </button>
           )}
 
-          {!envelope && (
+          {!envelope && showCreateForm && (
             <button
               className="wv-btn wv-btn-outline"
               onClick={() => void handleGoogleSignIn()}

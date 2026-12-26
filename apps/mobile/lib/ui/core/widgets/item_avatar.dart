@@ -31,21 +31,24 @@ class ItemAvatar extends StatelessWidget {
     }
     final accent = _palette[hash % _palette.length];
 
-    return Container(
-      width: size,
-      height: size,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: accent.withValues(alpha: 0.16),
-        shape: BoxShape.circle,
-        border: Border.all(color: accent.withValues(alpha: 0.4)),
-      ),
-      child: Text(
-        letter,
-        style: Theme.of(context).textTheme.titleMedium?.copyWith(
-              color: accent,
-              fontWeight: FontWeight.w700,
-            ),
+    return Material(
+      type: MaterialType.transparency,
+      child: Container(
+        width: size,
+        height: size,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: accent.withValues(alpha: 0.16),
+          shape: BoxShape.circle,
+          border: Border.all(color: accent.withValues(alpha: 0.4)),
+        ),
+        child: Text(
+          letter,
+          style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                color: accent,
+                fontWeight: FontWeight.w700,
+              ),
+        ),
       ),
     );
   }

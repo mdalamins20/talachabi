@@ -4,6 +4,7 @@ import 'package:core_crypto/core_crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:sync_drive/sync_drive.dart';
 import 'package:vault_model/vault_model.dart';
@@ -20,6 +21,7 @@ import '../../core/shortcuts/desktop_shortcuts.dart';
 import '../../core/theme/talachabi_colors.dart';
 import '../../core/theme/talachabi_typography.dart';
 import '../../core/widgets/sync_status_badge.dart';
+import '../../core/widgets/talachabi_lock_icon.dart';
 import '../../core/widgets/warning_card.dart';
 import '../recovery_key/recovery_key_screen.dart';
 
@@ -339,14 +341,31 @@ class SettingsScreen extends ConsumerWidget {
       appBar: AppBar(title: Text(l10n.settingsTitle)),
       body: SafeArea(
         child: ListView(
-          padding: const EdgeInsets.all(TalachabiSpace.md),
+          padding: const EdgeInsets.fromLTRB(
+            TalachabiSpace.md,
+            TalachabiSpace.sm,
+            TalachabiSpace.md,
+            TalachabiSpace.xl,
+          ),
           children: [
+            _SettingsHeroCard(
+              accountEmail: syncStatus.accountEmail,
+              itemCount: session.credentialItems.length,
+              syncStatus: syncStatus,
+              onSyncTap: syncStatus.isSignedIn
+                  ? () => ref.read(syncStatusProvider.notifier).syncNow()
+                  : null,
+            ),
+            const SizedBox(height: TalachabiSpace.lg),
             _SectionHeader(l10n.sectionSecurity),
             Card(
               child: Column(
                 children: [
                   ListTile(
-                    leading: const Icon(LucideIcons.timer),
+                    leading: _SettingsIconBadge(
+                      icon: LucideIcons.timer,
+                      color: c.primary,
+                    ),
                     title: Text(l10n.autoLockLabel),
                     subtitle: Text(_autoLockLabel(l10n, settings.autoLock)),
                     trailing: const Icon(LucideIcons.chevronRight, size: 18),
@@ -355,7 +374,10 @@ class SettingsScreen extends ConsumerWidget {
                   ),
                   const Divider(),
                   ListTile(
-                    leading: const Icon(LucideIcons.clipboardCheck),
+                    leading: _SettingsIconBadge(
+                      icon: LucideIcons.clipboardCheck,
+                      color: c.accent,
+                    ),
                     title: Text(l10n.clipboardTimeoutLabel),
                     subtitle: Text('${settings.clipboardTimeoutSeconds}s'),
                     trailing: const Icon(LucideIcons.chevronRight, size: 18),
@@ -367,7 +389,10 @@ class SettingsScreen extends ConsumerWidget {
                   ),
                   const Divider(),
                   SwitchListTile(
-                    secondary: const Icon(LucideIcons.fingerprint),
+                    secondary: _SettingsIconBadge(
+                      icon: LucideIcons.fingerprint,
+                      color: c.primary,
+                    ),
                     title: Text(l10n.biometricUnlockLabel),
                     subtitle: Text(
                       session.biometricAvailableOnDevice
@@ -383,7 +408,10 @@ class SettingsScreen extends ConsumerWidget {
                   ),
                   const Divider(),
                   SwitchListTile(
-                    secondary: const Icon(LucideIcons.eyeOff),
+                    secondary: _SettingsIconBadge(
+                      icon: LucideIcons.eyeOff,
+                      color: c.accent,
+                    ),
                     title: Text(l10n.flagSecureLabel),
                     subtitle: Text(l10n.flagSecureSubtitle),
                     value: settings.flagSecureEnabled,
@@ -394,9 +422,11 @@ class SettingsScreen extends ConsumerWidget {
                     const Divider(),
                     ListTile(
                       key: const Key('settings_autofill_tile'),
-                      leading: Icon(
-                        LucideIcons.keySquare,
-                        color: autofillState.serviceEnabled ? c.accent : null,
+                      leading: _SettingsIconBadge(
+                        icon: LucideIcons.keySquare,
+                        color: autofillState.serviceEnabled
+                            ? c.accent
+                            : c.textMuted,
                       ),
                       title: Text(l10n.autofillSettingsLabel),
                       subtitle: Text(
@@ -416,7 +446,10 @@ class SettingsScreen extends ConsumerWidget {
                   ],
                   const Divider(),
                   ListTile(
-                    leading: const Icon(LucideIcons.keyRound),
+                    leading: _SettingsIconBadge(
+                      icon: LucideIcons.keyRound,
+                      color: c.primary,
+                    ),
                     title: Text(l10n.changeMasterPassword),
                     subtitle: Text(l10n.changeMasterPasswordSubtitle),
                     trailing: const Icon(LucideIcons.chevronRight, size: 18),
@@ -424,7 +457,10 @@ class SettingsScreen extends ConsumerWidget {
                   ),
                   const Divider(),
                   ListTile(
-                    leading: const Icon(LucideIcons.shieldCheck),
+                    leading: _SettingsIconBadge(
+                      icon: LucideIcons.shieldCheck,
+                      color: c.success,
+                    ),
                     title: Text(l10n.viewRecoveryKeyTitle),
                     subtitle: Text(l10n.viewRecoveryKeySubtitle),
                     trailing: const Icon(LucideIcons.chevronRight, size: 18),
@@ -438,6 +474,28 @@ class SettingsScreen extends ConsumerWidget {
             Card(
               child: Column(
                 children: [
+                  if (!ref.watch(isDesktopPlatformProvider)) ...[
+                    ListTile(
+                      key: const Key('settings_link_device_qr_tile'),
+                      leading: _SettingsIconBadge(
+                        icon: LucideIcons.scanLine,
+                        color: c.primary,
+                      ),
+                      title: Text(
+                        settings.isBengali
+                            ? 'নতুন ডিভাইস যুক্ত করুন (QR স্ক্যান)'
+                            : 'Link a Device (Scan QR)',
+                      ),
+                      subtitle: Text(
+                        settings.isBengali
+                            ? 'ডেস্কটপ, ওয়েব বা এক্সটেনশনে Gmail ছাড়াই লগইন করুন'
+                            : 'Scan QR on Desktop, Web, or Chrome Extension to log in',
+                      ),
+                      trailing: const Icon(LucideIcons.chevronRight, size: 18),
+                      onTap: () => context.push('/qr-scan'),
+                    ),
+                    const Divider(),
+                  ],
                   if (!syncStatus.isSignedIn) ...[
                     ListTile(
                       leading: Icon(LucideIcons.hardDrive, color: c.textMuted),
@@ -650,7 +708,10 @@ class SettingsScreen extends ConsumerWidget {
                 children: [
                   ListTile(
                     key: const Key('settings_theme_tile'),
-                    leading: const Icon(LucideIcons.palette),
+                    leading: _SettingsIconBadge(
+                      icon: LucideIcons.palette,
+                      color: c.primary,
+                    ),
                     title: Text(l10n.themeLabel),
                     subtitle: Text(_themeLabel(l10n, settings.themeMode)),
                     trailing: const Icon(LucideIcons.chevronRight, size: 18),
@@ -659,7 +720,10 @@ class SettingsScreen extends ConsumerWidget {
                   const Divider(),
                   ListTile(
                     key: const Key('settings_language_tile'),
-                    leading: const Icon(LucideIcons.languages),
+                    leading: _SettingsIconBadge(
+                      icon: LucideIcons.languages,
+                      color: c.accent,
+                    ),
                     title: Text(l10n.languageLabel),
                     subtitle: Text(
                       settings.isBengali
@@ -673,7 +737,10 @@ class SettingsScreen extends ConsumerWidget {
                   const Divider(),
                   ListTile(
                     key: const Key('settings_shortcuts_tile'),
-                    leading: const Icon(LucideIcons.keyboard),
+                    leading: _SettingsIconBadge(
+                      icon: LucideIcons.keyboard,
+                      color: c.textMuted,
+                    ),
                     title: Text(l10n.keyboardShortcutsTitle),
                     subtitle: Text(l10n.keyboardShortcutsSubtitle),
                     trailing: const Icon(LucideIcons.chevronRight, size: 18),
@@ -689,7 +756,10 @@ class SettingsScreen extends ConsumerWidget {
                 children: [
                   ListTile(
                     key: const Key('settings_import_tile'),
-                    leading: const Icon(LucideIcons.download),
+                    leading: _SettingsIconBadge(
+                      icon: LucideIcons.download,
+                      color: c.primary,
+                    ),
                     title: Text(l10n.importVaultTitle),
                     subtitle: Text(l10n.importVaultSubtitle),
                     trailing: const Icon(LucideIcons.chevronRight, size: 18),
@@ -698,7 +768,10 @@ class SettingsScreen extends ConsumerWidget {
                   const Divider(),
                   ListTile(
                     key: const Key('settings_export_json_tile'),
-                    leading: Icon(LucideIcons.fileLock, color: c.accent),
+                    leading: _SettingsIconBadge(
+                      icon: LucideIcons.fileLock,
+                      color: c.accent,
+                    ),
                     title: Text(l10n.exportEncryptedTitle),
                     subtitle: Text(l10n.exportEncryptedSubtitle),
                     trailing: const Icon(LucideIcons.chevronRight, size: 18),
@@ -707,7 +780,10 @@ class SettingsScreen extends ConsumerWidget {
                   const Divider(),
                   ListTile(
                     key: const Key('settings_export_csv_tile'),
-                    leading: Icon(LucideIcons.fileWarning, color: c.warning),
+                    leading: _SettingsIconBadge(
+                      icon: LucideIcons.fileWarning,
+                      color: c.warning,
+                    ),
                     title: Text(l10n.exportPlainCsvTitle),
                     subtitle: Text(l10n.exportPlainCsvSubtitle),
                     trailing: const Icon(LucideIcons.chevronRight, size: 18),
@@ -723,7 +799,10 @@ class SettingsScreen extends ConsumerWidget {
                 children: [
                   ListTile(
                     key: const Key('about_version_tile'),
-                    leading: const Icon(LucideIcons.info),
+                    leading: _SettingsIconBadge(
+                      icon: LucideIcons.info,
+                      color: c.textMuted,
+                    ),
                     title: Text(l10n.aboutVersion),
                     trailing: const Text('1.0.0'),
                   ),
@@ -731,33 +810,48 @@ class SettingsScreen extends ConsumerWidget {
                   const _AppUpdateSettingsTile(),
                   const Divider(),
                   ListTile(
-                    leading: const Icon(LucideIcons.scale),
+                    leading: _SettingsIconBadge(
+                      icon: LucideIcons.scale,
+                      color: c.textMuted,
+                    ),
                     title: Text(l10n.aboutLicense),
                     trailing: Text(l10n.aboutLicenseValue),
                   ),
                   const Divider(),
                   ListTile(
-                    leading: const Icon(LucideIcons.lock),
+                    leading: _SettingsIconBadge(
+                      icon: LucideIcons.lock,
+                      color: c.primary,
+                    ),
                     title: Text(l10n.aboutCrypto),
                     subtitle: Text(l10n.aboutCryptoValue),
                   ),
                   const Divider(),
                   ListTile(
                     key: const Key('about_audit_status_tile'),
-                    leading: Icon(LucideIcons.shieldCheck, color: c.accent),
+                    leading: _SettingsIconBadge(
+                      icon: LucideIcons.shieldCheck,
+                      color: c.accent,
+                    ),
                     title: Text(l10n.aboutAuditStatus),
                     subtitle: Text(l10n.aboutAuditStatusValue),
                   ),
                   const Divider(),
                   ListTile(
                     key: const Key('about_bug_bounty_tile'),
-                    leading: const Icon(LucideIcons.bug),
+                    leading: _SettingsIconBadge(
+                      icon: LucideIcons.bug,
+                      color: c.warning,
+                    ),
                     title: Text(l10n.aboutBugBounty),
                     subtitle: Text(l10n.aboutBugBountyValue),
                   ),
                   const Divider(),
                   ListTile(
-                    leading: const Icon(LucideIcons.codeXml),
+                    leading: _SettingsIconBadge(
+                      icon: LucideIcons.codeXml,
+                      color: c.accent,
+                    ),
                     title: Text(l10n.aboutSource),
                     subtitle: Text(l10n.zeroKnowledgeFooter),
                   ),
@@ -1131,6 +1225,129 @@ class _SectionHeader extends StatelessWidget {
               fontWeight: FontWeight.w600,
               color: context.tc.textMuted,
             ),
+      ),
+    );
+  }
+}
+
+class _SettingsIconBadge extends StatelessWidget {
+  const _SettingsIconBadge({
+    required this.icon,
+    required this.color,
+  });
+
+  final IconData icon;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 36,
+      height: 36,
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: color.withValues(alpha: 0.25)),
+      ),
+      child: Icon(icon, size: 18, color: color),
+    );
+  }
+}
+
+class _SettingsHeroCard extends StatelessWidget {
+  const _SettingsHeroCard({
+    required this.accountEmail,
+    required this.itemCount,
+    required this.syncStatus,
+    this.onSyncTap,
+  });
+
+  final String? accountEmail;
+  final int itemCount;
+  final SyncStatus syncStatus;
+  final VoidCallback? onSyncTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.tc;
+    final l10n = AppLocalizations.of(context);
+    return Container(
+      padding: const EdgeInsets.all(TalachabiSpace.md),
+      decoration: BoxDecoration(
+        color: c.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: c.primary.withValues(alpha: 0.32)),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            c.primary.withValues(alpha: 0.12),
+            c.surface,
+            c.accent.withValues(alpha: 0.06),
+          ],
+        ),
+      ),
+      child: Row(
+        children: [
+          const TalachabiLockIcon(isUnlocked: true, size: 46),
+          const SizedBox(width: TalachabiSpace.md),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  l10n.appName,
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  accountEmail ?? l10n.unlockLocalVaultLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: c.textMuted,
+                      ),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: c.surface2,
+                        borderRadius: BorderRadius.circular(
+                          TalachabiSpace.radiusPill,
+                        ),
+                        border: Border.all(color: c.border),
+                      ),
+                      child: Text(
+                        '$itemCount ${l10n.navVault}',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: c.text,
+                            ),
+                      ),
+                    ),
+                    if (syncStatus.isSignedIn)
+                      SyncStatusBadge(
+                        status: syncStatus,
+                        compact: true,
+                        onTap: onSyncTap,
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

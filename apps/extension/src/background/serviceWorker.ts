@@ -58,6 +58,7 @@ const LOCAL_SEALED_QUEUE_KEY = 'talachabi_sealed_pending_logins';
 
 const SESSION_VK_KEY = 'talachabi_session_vk_b64';
 const SESSION_PENDING_SAVE_KEY = 'talachabi_pending_save';
+const SESSION_AUTO_SAVE_QUEUE_KEY = 'talachabi_session_autosave_queue';
 const SESSION_WEB_AUTH_TOKEN_KEY = 'talachabi_web_auth_token';
 const AUTOLOCK_ALARM = 'talachabi_autolock';
 
@@ -238,32 +239,66 @@ async function flushSealedPendingLogins(
   sodium: SodiumSumoInstance,
   vk: Uint8Array,
 ): Promise<boolean> {
-  const queue = await readSealedQueue();
-  if (queue.length === 0) return false;
   let mergedAny = false;
-  for (const sealedB64 of queue) {
-    try {
-      const raw = unsealPendingLoginJson(sodium, sealedB64, vk);
-      const parsed = JSON.parse(raw) as {
-        title?: string;
-        username?: string;
-        password?: string;
-        url?: string;
-      };
-      if (parsed.password) {
-        const ok = await upsertLoginIntoUnlockedVault(sodium, vk, {
-          title: parsed.title ?? '',
-          username: parsed.username ?? '',
-          password: parsed.password,
-          url: parsed.url ?? '',
-        });
-        if (ok) mergedAny = true;
+
+  // 1) Flush X25519 sealed-box items persisted in local storage while locked.
+  const queue = await readSealedQueue();
+  if (queue.length > 0) {
+    for (const sealedB64 of queue) {
+      try {
+        const raw = unsealPendingLoginJson(sodium, sealedB64, vk);
+        const parsed = JSON.parse(raw) as {
+          title?: string;
+          username?: string;
+          password?: string;
+          url?: string;
+        };
+        if (parsed.password) {
+          const ok = await upsertLoginIntoUnlockedVault(sodium, vk, {
+            title: parsed.title ?? '',
+            username: parsed.username ?? '',
+            password: parsed.password,
+            url: parsed.url ?? '',
+          });
+          if (ok) mergedAny = true;
+        }
+      } catch {
+        // Ignore corrupt or mismatched sealed items.
       }
-    } catch {
-      // Ignore corrupt or mismatched sealed items.
     }
+    await chrome.storage.local.remove(LOCAL_SEALED_QUEUE_KEY);
   }
-  await chrome.storage.local.remove(LOCAL_SEALED_QUEUE_KEY);
+
+  // 2) Flush any RAM-only session-queued logins captured before the vault had
+  // a sealing public key (e.g., right after Drive restore before first unlock).
+  try {
+    const sessRes = await chrome.storage.session.get(SESSION_AUTO_SAVE_QUEUE_KEY);
+    const sessQueue = Array.isArray(sessRes[SESSION_AUTO_SAVE_QUEUE_KEY])
+      ? (sessRes[SESSION_AUTO_SAVE_QUEUE_KEY] as Array<{
+          title?: string;
+          username?: string;
+          password?: string;
+          url?: string;
+        }>)
+      : [];
+    if (sessQueue.length > 0) {
+      for (const item of sessQueue) {
+        if (item.password) {
+          const ok = await upsertLoginIntoUnlockedVault(sodium, vk, {
+            title: item.title ?? '',
+            username: item.username ?? '',
+            password: item.password,
+            url: item.url ?? '',
+          });
+          if (ok) mergedAny = true;
+        }
+      }
+      await chrome.storage.session.remove(SESSION_AUTO_SAVE_QUEUE_KEY);
+    }
+  } catch {
+    // Ignore session storage errors.
+  }
+
   return mergedAny;
 }
 
@@ -318,6 +353,10 @@ async function ensureUnlockedFromSession(): Promise<boolean> {
   const vk = fromBase64(sodium, vkB64);
   inMemoryVk = vk;
   inMemoryItems = await decryptAllActive(sodium, envelope, vk);
+  // Ensure X25519 public sealing key exists even for vaults unlocked prior to upgrade.
+  if (!(await readSealPublicKey())) {
+    await ensureSealPublicKeyStored(sodium, vk);
+  }
   return true;
 }
 
@@ -723,40 +762,84 @@ async function handleRequest(
           password: req.password,
           url: req.url,
         });
-        if (!ok) return { ok: false, error: 'no_vault' };
-        await chrome.storage.session.remove(SESSION_PENDING_SAVE_KEY);
-        await chrome.action.setBadgeText({ text: '' });
-        await scheduleAutoLock();
-        void runCloudSync();
-        return {
-          ok: true,
-          data: { sealed: false, snapshot: await buildSnapshot() },
-        };
+        if (ok) {
+          await chrome.storage.session.remove(SESSION_PENDING_SAVE_KEY);
+          await chrome.action.setBadgeText({ text: '' });
+          await scheduleAutoLock();
+          void runCloudSync();
+          return {
+            ok: true,
+            data: { sealed: false, snapshot: await buildSnapshot() },
+          };
+        }
       }
 
       const pubKey = await readSealPublicKey();
-      if (!pubKey) {
-        return { ok: false, error: 'vault_not_initialized' };
+      if (pubKey) {
+        const sealed = sealPendingLoginJson(
+          sodium,
+          JSON.stringify({
+            title: req.title,
+            username: req.username,
+            password: req.password,
+            url: req.url,
+          }),
+          pubKey,
+        );
+        const queue = await readSealedQueue();
+        queue.push(sealed);
+        await chrome.storage.local.set({ [LOCAL_SEALED_QUEUE_KEY]: queue });
+        await chrome.storage.session.remove(SESSION_PENDING_SAVE_KEY);
+        await chrome.action.setBadgeText({ text: '' });
+        return {
+          ok: true,
+          data: { sealed: true, snapshot: await buildSnapshot() },
+        };
       }
-      const sealed = sealPendingLoginJson(
-        sodium,
-        JSON.stringify({
-          title: req.title,
-          username: req.username,
-          password: req.password,
-          url: req.url,
-        }),
-        pubKey,
-      );
-      const queue = await readSealedQueue();
-      queue.push(sealed);
-      await chrome.storage.local.set({ [LOCAL_SEALED_QUEUE_KEY]: queue });
+
+      // Vault not unlocked once yet (no seal pubkey on disk yet): queue safely in
+      // RAM-only chrome.storage.session so save NEVER fails with an error and
+      // auto-merges into the encrypted vault the instant the user unlocks!
+      const sessRes = await chrome.storage.session.get(SESSION_AUTO_SAVE_QUEUE_KEY);
+      const sessQueue = Array.isArray(sessRes[SESSION_AUTO_SAVE_QUEUE_KEY])
+        ? [...(sessRes[SESSION_AUTO_SAVE_QUEUE_KEY] as unknown[])]
+        : [];
+      sessQueue.push({
+        title: req.title,
+        username: req.username,
+        password: req.password,
+        url: req.url,
+      });
+      await chrome.storage.session.set({
+        [SESSION_AUTO_SAVE_QUEUE_KEY]: sessQueue,
+      });
       await chrome.storage.session.remove(SESSION_PENDING_SAVE_KEY);
-      await chrome.action.setBadgeText({ text: '' });
+      await chrome.action.setBadgeBackgroundColor({ color: '#2DD4BF' });
+      await chrome.action.setBadgeText({ text: String(sessQueue.length) });
       return {
         ok: true,
-        data: { sealed: true, snapshot: await buildSnapshot() },
+        data: {
+          sealed: true,
+          queuedInSession: true,
+          snapshot: await buildSnapshot(),
+        },
       };
+    }
+
+    case 'GET_PENDING_SAVE': {
+      const sessRes = await chrome.storage.session.get(SESSION_PENDING_SAVE_KEY);
+      const pending = sessRes[SESSION_PENDING_SAVE_KEY] as
+        | PendingSaveCandidate
+        | undefined;
+      if (!pending || Date.now() - pending.capturedAt > 45_000) {
+        return { ok: true, data: null };
+      }
+      const reqDomain = registrableDomain(req.pageUrl);
+      const pendingDomain = registrableDomain(pending.url || pending.origin);
+      if (reqDomain && pendingDomain && reqDomain === pendingDomain) {
+        return { ok: true, data: pending };
+      }
+      return { ok: true, data: null };
     }
 
     case 'GET_PAGE_AUTOFILL': {
@@ -995,6 +1078,41 @@ async function handleRequest(
         return { ok: true, data: await buildSnapshot() };
       } catch {
         return { ok: false, error: 'invalid_vault_json' };
+      }
+    }
+
+    case 'COMPLETE_QR_LOGIN': {
+      try {
+        const sodium = await getSodium();
+        const parsed = JSON.parse(req.envelopeJson) as VaultEnvelope;
+        if (
+          parsed.v !== 1 ||
+          !parsed.kdf ||
+          !parsed.wrappedByPassword ||
+          !parsed.wrappedByRecovery ||
+          !Array.isArray(parsed.items)
+        ) {
+          return { ok: false, error: 'invalid_vault_json' };
+        }
+        const vk = fromBase64(sodium, req.vkB64);
+        if (vk.length !== KEY_BYTES) {
+          zeroBytes(vk);
+          return { ok: false, error: 'invalid_key' };
+        }
+        const decrypted = await decryptAllActive(sodium, parsed, vk);
+        await writeLocalEnvelope(parsed);
+        zeroBytes(inMemoryVk);
+        inMemoryVk = vk;
+        inMemoryItems = decrypted;
+        await chrome.storage.session.set({
+          [SESSION_VK_KEY]: toBase64(sodium, vk),
+        });
+        await ensureSealPublicKeyStored(sodium, vk);
+        await flushSealedPendingLogins(sodium, vk);
+        await scheduleAutoLock();
+        return { ok: true, data: await buildSnapshot() };
+      } catch {
+        return { ok: false, error: 'qr_login_failed' };
       }
     }
 

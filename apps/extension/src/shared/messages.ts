@@ -69,6 +69,7 @@ export type RuntimeRequest =
   | { type: 'DELETE_ITEM'; itemId: string }
   | { type: 'FILL_IN_ACTIVE_TAB'; itemId: string; tabId: number; tabUrl: string }
   | { type: 'GET_PAGE_AUTOFILL'; pageUrl: string }
+  | { type: 'GET_PENDING_SAVE'; pageUrl: string }
   | { type: 'UNLOCK_FOR_PAGE'; masterPassword: string; pageUrl: string }
   | { type: 'GET_FILL_CREDENTIAL_FOR_PAGE'; itemId: string; pageUrl: string }
   | { type: 'SIGN_IN_GOOGLE' }
@@ -77,6 +78,12 @@ export type RuntimeRequest =
   | { type: 'SET_OAUTH_CLIENT_ID'; clientId: string }
   | { type: 'EXPORT_ENCRYPTED_VAULT' }
   | { type: 'IMPORT_ENCRYPTED_VAULT'; envelopeJson: string }
+  | {
+      type: 'COMPLETE_QR_LOGIN';
+      envelopeJson: string;
+      vkB64: string;
+      accountEmail?: string | null;
+    }
   | { type: 'UPDATE_SETTINGS'; patch: Partial<ExtensionSettings> }
   | { type: 'DISMISS_PENDING_SAVE' }
   | {

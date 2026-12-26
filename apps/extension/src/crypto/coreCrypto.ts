@@ -320,7 +320,11 @@ export function encodeRecoveryKey(bytes: Uint8Array): string {
 }
 
 export function decodeRecoveryKey(formatted: string): Uint8Array {
-  const cleaned = formatted.toUpperCase().replace(/[\s-]/g, '');
+  const withoutIndices = formatted.replace(
+    /(?:^|[\s,;]+)(?:0?[1-9]|1[0-3])\s*[.):]\s*/g,
+    ' ',
+  );
+  const cleaned = withoutIndices.toUpperCase().replace(/[\s\-–—_]+/g, '');
   if (cleaned.length !== 52) {
     throw new CryptoError(
       'invalid_format',
@@ -491,17 +495,50 @@ export function unsealPendingLoginJson(
   vaultKey: Uint8Array,
 ): string {
   const kp = derivePendingSaveKeypair(sodium, vaultKey);
+  try {
+    return unsealWithKeypair(sodium, sealedB64, kp.publicKey, kp.privateKey);
+  } finally {
+    zeroBytes(kp.privateKey);
+  }
+}
+
+export function generateEphemeralBoxKeypair(sodium: SodiumSumoInstance): {
+  publicKey: Uint8Array;
+  privateKey: Uint8Array;
+} {
+  const kp = sodium.crypto_box_keypair();
+  return { publicKey: kp.publicKey, privateKey: kp.privateKey };
+}
+
+export function generatePairingSessionId(sodium: SodiumSumoInstance): string {
+  return sodium.to_base64(
+    sodium.randombytes_buf(24),
+    sodium.base64_variants.URLSAFE_NO_PADDING,
+  );
+}
+
+export function toBase64UrlNoPad(
+  sodium: SodiumSumoInstance,
+  bytes: Uint8Array,
+): string {
+  return sodium.to_base64(bytes, sodium.base64_variants.URLSAFE_NO_PADDING);
+}
+
+export function unsealWithKeypair(
+  sodium: SodiumSumoInstance,
+  sealedB64: string,
+  publicKey: Uint8Array,
+  privateKey: Uint8Array,
+): string {
   const sealed = fromBase64(sodium, sealedB64);
   try {
-    const plain = sodium.crypto_box_seal_open(sealed, kp.publicKey, kp.privateKey);
+    const plain = sodium.crypto_box_seal_open(sealed, publicKey, privateKey);
     try {
       return textDecoder.decode(plain);
     } finally {
       zeroBytes(plain);
     }
   } catch {
-    throw new CryptoError('auth_failed', 'Failed to unseal pending login.');
-  } finally {
-    zeroBytes(kp.privateKey);
+    throw new CryptoError('auth_failed', 'Failed to unseal paired payload.');
   }
 }

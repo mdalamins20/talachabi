@@ -14,6 +14,7 @@ object PendingAutofillSaveHolder {
 
     data class PendingSave(
         val packageName: String,
+        val appName: String?,
         val webDomain: String?,
         val isBrowser: Boolean,
         val username: String,
@@ -27,6 +28,7 @@ object PendingAutofillSaveHolder {
     @Synchronized
     fun store(
         packageName: String,
+        appName: String?,
         webDomain: String?,
         isBrowser: Boolean,
         username: String,
@@ -34,6 +36,7 @@ object PendingAutofillSaveHolder {
     ) {
         pending = PendingSave(
             packageName = packageName,
+            appName = appName,
             webDomain = webDomain,
             isBrowser = isBrowser,
             username = username,

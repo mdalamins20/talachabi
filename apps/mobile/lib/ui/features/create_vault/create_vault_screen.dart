@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:core_crypto/core_crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../domain/models/password_strength.dart';
@@ -86,8 +87,40 @@ class _CreateVaultScreenState extends ConsumerState<CreateVaultScreen> {
     final l10n = AppLocalizations.of(context);
     final session = ref.watch(vaultSessionProvider);
 
+    final isBn = Localizations.localeOf(context).languageCode == 'bn';
     return Scaffold(
-      appBar: AppBar(title: Text(l10n.createVaultTitle)),
+      appBar: AppBar(
+        title: Text(l10n.createVaultTitle),
+        actions: [
+          IconButton(
+            key: const Key('create_vault_qr_menu_button'),
+            tooltip: isBn ? 'QR কোড দিয়ে লগইন' : 'Login with QR Code',
+            icon: const Icon(LucideIcons.menu),
+            onPressed: () {
+              showModalBottomSheet<void>(
+                context: context,
+                builder: (sheetCtx) => SafeArea(
+                  child: ListTile(
+                    leading: Icon(LucideIcons.qrCode, color: c.primary),
+                    title: Text(
+                      isBn ? 'QR কোড দিয়ে লগইন করুন' : 'Login with QR Code',
+                    ),
+                    subtitle: Text(
+                      isBn
+                          ? 'অন্য ডিভাইস থেকে স্ক্যান করে ভল্ট লগইন করুন'
+                          : 'Show QR code to link from your existing phone',
+                    ),
+                    onTap: () {
+                      Navigator.of(sheetCtx).pop();
+                      context.push('/qr-login');
+                    },
+                  ),
+                ),
+              );
+            },
+          ),
+        ],
+      ),
       body: SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(TalachabiSpace.lg),

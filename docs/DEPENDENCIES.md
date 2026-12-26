@@ -52,6 +52,7 @@ Every dependency in Talachabi requires a one-line justification and must align w
 | `zxcvbnm` | Offline Dart port of `zxcvbn-ts` for 5-level password strength scoring and crack-time estimates. |
 | `pdf` | Generates offline printable Recovery Key PDF sheets without network calls. |
 | `printing` | Enables native OS print / share-save dialog for the Recovery Key PDF. |
+| `qr` | Pure-Dart QR matrix generator (already transitive via `pdf`) for zero-bloat WhatsApp-style QR device pairing across Mobile & Desktop. |
 | `lucide_icons_flutter` | Lightweight Lucide 1.75px stroke line icons matching Section 5.4 design system. |
 | `flutter_lints` (dev) | Official Flutter static analysis rules. |
 | `flutter_test` (dev) | Official Flutter unit and widget test framework. |
@@ -60,6 +61,7 @@ Every dependency in Talachabi requires a one-line justification and must align w
 | Dependency | Justification |
 | --- | --- |
 | `androidx.autofill:autofill:1.1.0` | Official lightweight AndroidX library for Android 11+ inline keyboard autofill suggestions (`InlineSuggestionUi`). |
+| `com.journeyapps:zxing-android-embedded:4.3.0` | Open-source (Apache-2.0, F-Droid compliant, ~500 KB) native Android QR camera scanner for Link a Device without proprietary ML Kit binaries. |
 
 ## Chrome Extension (`apps/extension/package.json`)
 | Package | Justification |
@@ -67,5 +69,6 @@ Every dependency in Talachabi requires a one-line justification and must align w
 | `libsodium-wrappers-sumo` | Official libsodium WASM bindings matching Dart `sodium` byte-for-byte for Argon2id, XChaCha20-Poly1305, and CSPRNG. |
 | `react` / `react-dom` | Popup UI framework specified in Section 2. |
 | `@zxcvbn-ts/core` + `language-common` + `language-en` | Offline 5-level password strength meter matching mobile `zxcvbnm`. |
+| `qrcode` + `@types/qrcode` | Lightweight client-side QR code renderer for WhatsApp-style QR Login in Chrome Extension and Web Vault. |
 | `vite` / `@vitejs/plugin-react` / `typescript` (dev) | Fast Manifest V3 bundler and strict TypeScript compiler. |
 | `vitest` (dev) | Unit and shared `docs/TEST_VECTORS.json` test runner. |

@@ -2,12 +2,37 @@ import { isSafeFrameForFill, registrableDomain } from '../vault/domainMatch';
 import type {
   ContentFillMessage,
   PageAutofillStatus,
+  PendingSaveCandidate,
   RuntimeRequest,
   RuntimeResponse,
 } from '../shared/messages';
 
 const LAST_ID_STORAGE_KEY = '__talachabi_last_login_id_v1';
-const LAST_ID_TTL_MS = 5 * 60 * 1000;
+const LAST_ID_TTL_MS = 10 * 60 * 1000;
+
+/** Recursively collects <input> elements across Document and open Shadow DOM roots. */
+function queryAllInputsDeep(root: Document | HTMLElement | ShadowRoot): HTMLInputElement[] {
+  const results: HTMLInputElement[] = [];
+  const visit = (node: Document | HTMLElement | ShadowRoot) => {
+    node.querySelectorAll('input').forEach((el) => {
+      if (el instanceof HTMLInputElement) results.push(el);
+    });
+    node.querySelectorAll('*').forEach((el) => {
+      if (el.shadowRoot) visit(el.shadowRoot);
+    });
+  };
+  visit(root);
+  return results;
+}
+
+function cleanSiteTitle(): string {
+  const host = window.location.hostname.replace(/^www\./i, '');
+  const docTitle = (document.title || '').trim();
+  if (docTitle && docTitle.length <= 42 && !/^(sign in|log in|login|register)$/i.test(docTitle)) {
+    return docTitle;
+  }
+  return host || window.location.hostname;
+}
 
 function getTopOriginSafely(): string | null {
   try {
@@ -95,7 +120,7 @@ function findLoginInputs(root: Document | HTMLFormElement | HTMLElement): {
   usernameInput: HTMLInputElement | null;
   passwordInput: HTMLInputElement | null;
 } {
-  const inputs = Array.from(root.querySelectorAll('input')).filter(isVisibleInput);
+  const inputs = queryAllInputsDeep(root).filter(isVisibleInput);
   const passwordInput =
     inputs.find((i) => i.type === 'password' && i.value.length > 0) ??
     inputs.find((i) => i.type === 'password') ??
@@ -104,11 +129,19 @@ function findLoginInputs(root: Document | HTMLFormElement | HTMLElement): {
   let usernameInput: HTMLInputElement | null = null;
   if (passwordInput) {
     const pwIndex = inputs.indexOf(passwordInput);
-    // Prefer an explicit email/phone/username input before the password field.
+    // Prefer a filled identifier input before the password field.
     for (let i = pwIndex - 1; i >= 0; i--) {
-      if (isIdentifierLikeInput(inputs[i])) {
+      if (isIdentifierLikeInput(inputs[i]) && inputs[i].value.trim().length > 0) {
         usernameInput = inputs[i];
         break;
+      }
+    }
+    if (!usernameInput) {
+      for (let i = pwIndex - 1; i >= 0; i--) {
+        if (isIdentifierLikeInput(inputs[i])) {
+          usernameInput = inputs[i];
+          break;
+        }
       }
     }
     // Fallback: ANY non-search/non-OTP visible text/email/tel/number input before password.
@@ -170,8 +203,9 @@ document.addEventListener(
     if (window !== window.top) return;
     const target = event.target;
     if (!(target instanceof HTMLInputElement)) return;
-    if (isIdentifierLikeInput(target) && target.value.trim().length >= 3) {
-      rememberIdentifier(target.value);
+    const val = target.value.trim();
+    if (val.length >= 2 && !isNonIdentifierInput(target)) {
+      rememberIdentifier(val);
     }
   },
   true,
@@ -325,7 +359,7 @@ function showInPageSaveBanner(params: {
   saveBtn.addEventListener('click', async () => {
     saveBtn.disabled = true;
     saveBtn.textContent = 'Saving...';
-    const res = await sendBg<{ sealed?: boolean }>({
+    const res = await sendBg<{ sealed?: boolean; queuedInSession?: boolean }>({
       type: 'QUICK_SAVE_LOGIN',
       title: titleInput.value.trim() || params.hostname,
       username: userInput.value.trim(),
@@ -333,15 +367,21 @@ function showInPageSaveBanner(params: {
       url: params.url,
     });
     if (res.ok) {
-      statusEl.textContent = res.data?.sealed
-        ? '✓ Saved encrypted (no password needed). Will sync on next unlock.'
-        : '✓ Saved & syncing to your vault!';
+      statusEl.style.color = '#3DD68C';
+      statusEl.textContent = res.data?.queuedInSession
+        ? '✓ Saved! Open Talachabi once to seal & sync.'
+        : res.data?.sealed
+          ? '✓ Saved encrypted (no password needed). Will sync on next unlock.'
+          : '✓ Saved & syncing to your vault!';
       setTimeout(dismissSaveBanner, 1800);
     } else {
       saveBtn.disabled = false;
       saveBtn.textContent = 'Save Password';
       statusEl.style.color = '#F2555A';
-      statusEl.textContent = 'Open Talachabi extension once to initialize vault.';
+      statusEl.textContent =
+        res.error === 'runtime_unavailable'
+          ? 'Extension was reloaded — refresh this page once and try again.'
+          : `Could not save (${res.error || 'unknown'}). Open Talachabi popup.`;
     }
   });
 
@@ -358,18 +398,21 @@ function captureCredentialsFromContainer(
   if (window !== window.top) return;
   if (
     window.location.protocol !== 'https:' &&
-    window.location.hostname !== 'localhost' &&
-    window.location.hostname !== '127.0.0.1'
+    window.location.protocol !== 'http:'
   ) {
     return;
   }
 
-  const { usernameInput, passwordInput } = findLoginInputs(container);
+  let { usernameInput, passwordInput } = findLoginInputs(container);
+  if (!passwordInput && container !== document) {
+    ({ usernameInput, passwordInput } = findLoginInputs(document));
+  }
   const password = passwordInput?.value ?? '';
   if (!password || password.length < 2) return;
 
   const username =
     usernameInput?.value.trim() || recallRecentIdentifier();
+  const title = cleanSiteTitle();
 
   const fingerprint = `${window.location.origin}|${username}|${password.length}`;
   if (fingerprint === lastCapturedFingerprint) return;
@@ -378,19 +421,38 @@ function captureCredentialsFromContainer(
   void sendBg({
     type: 'CAPTURE_SAVE_CANDIDATE',
     origin: window.location.origin,
-    hostname: window.location.hostname,
+    hostname: title,
     url: window.location.origin,
     username,
     password,
   });
 
   showInPageSaveBanner({
-    hostname: window.location.hostname,
+    hostname: title,
     url: window.location.origin,
     username,
     password,
   });
 }
+
+// Re-display the Save banner on the post-login page if the login form navigated away
+// right after submit (just like Google Chrome Password Manager!).
+setTimeout(() => {
+  if (window !== window.top || activeSaveHost) return;
+  void sendBg<PendingSaveCandidate | null>({
+    type: 'GET_PENDING_SAVE',
+    pageUrl: window.location.href,
+  }).then((res) => {
+    if (res.ok && res.data && res.data.password && !activeSaveHost) {
+      showInPageSaveBanner({
+        hostname: res.data.hostname || cleanSiteTitle(),
+        url: res.data.url || window.location.origin,
+        username: res.data.username || '',
+        password: res.data.password,
+      });
+    }
+  });
+}, 400);
 
 // Capture 1: Standard HTML <form> submit
 document.addEventListener(
@@ -509,6 +571,42 @@ async function openAutofillPopoverFor(anchorInput: HTMLInputElement): Promise<vo
   const pop = document.createElement('div');
   pop.className = 'tc-pop';
 
+  const expectedDomain = registrableDomain(window.location.href);
+  const fillMatchItem = async (itemId: string) => {
+    if (!expectedDomain) return;
+    const safe = isSafeFrameForFill({
+      frameUrl: window.location.href,
+      topOrigin: getTopOriginSafely(),
+      isTopFrame: window === window.top,
+      expectedDomain,
+    });
+    if (!safe) return;
+
+    const credRes = await sendBg<{ username: string; password: string }>({
+      type: 'GET_FILL_CREDENTIAL_FOR_PAGE',
+      itemId,
+      pageUrl: window.location.href,
+    });
+    if (!credRes.ok || !credRes.data) return;
+
+    const root = anchorInput.closest('form') ?? document;
+    let { usernameInput, passwordInput } = findLoginInputs(root);
+    if (!usernameInput && !passwordInput && root !== document) {
+      ({ usernameInput, passwordInput } = findLoginInputs(document));
+    }
+    if (usernameInput && credRes.data.username) {
+      setNativeInputValue(usernameInput, credRes.data.username);
+      rememberIdentifier(credRes.data.username);
+    } else if (anchorInput.type !== 'password' && credRes.data.username) {
+      setNativeInputValue(anchorInput, credRes.data.username);
+      rememberIdentifier(credRes.data.username);
+    }
+    if (passwordInput && credRes.data.password) {
+      setNativeInputValue(passwordInput, credRes.data.password);
+    }
+    closeAutofillPopover();
+  };
+
   const renderContent = (data: PageAutofillStatus) => {
     pop.textContent = '';
     const isBn = data.locale === 'bn';
@@ -563,6 +661,12 @@ async function openAutofillPopoverFor(anchorInput: HTMLInputElement): Promise<vo
         });
         pwInput.value = '';
         if (res.ok && res.data) {
+          // Google Password Manager style: if exactly 1 match exists right after unlock,
+          // fill it immediately in 1 single step!
+          if (res.data.matches.length === 1) {
+            await fillMatchItem(res.data.matches[0].id);
+            return;
+          }
           renderContent(res.data);
         } else {
           unlockBtn.disabled = false;
@@ -593,7 +697,6 @@ async function openAutofillPopoverFor(anchorInput: HTMLInputElement): Promise<vo
       return;
     }
 
-    const expectedDomain = registrableDomain(window.location.href);
     data.matches.forEach((m) => {
       const btn = document.createElement('button');
       btn.className = 'tc-item';
@@ -604,40 +707,7 @@ async function openAutofillPopoverFor(anchorInput: HTMLInputElement): Promise<vo
       userEl.textContent = m.username || '(no username)';
       btn.append(titleEl, userEl);
 
-      btn.addEventListener('click', async () => {
-        if (!expectedDomain) return;
-        const safe = isSafeFrameForFill({
-          frameUrl: window.location.href,
-          topOrigin: getTopOriginSafely(),
-          isTopFrame: window === window.top,
-          expectedDomain,
-        });
-        if (!safe) return;
-
-        const credRes = await sendBg<{ username: string; password: string }>({
-          type: 'GET_FILL_CREDENTIAL_FOR_PAGE',
-          itemId: m.id,
-          pageUrl: window.location.href,
-        });
-        if (!credRes.ok || !credRes.data) return;
-
-        const root = anchorInput.closest('form') ?? document;
-        const { usernameInput, passwordInput } = findLoginInputs(root);
-        if (usernameInput && credRes.data.username) {
-          setNativeInputValue(usernameInput, credRes.data.username);
-          rememberIdentifier(credRes.data.username);
-        } else if (
-          anchorInput.type !== 'password' &&
-          credRes.data.username
-        ) {
-          setNativeInputValue(anchorInput, credRes.data.username);
-          rememberIdentifier(credRes.data.username);
-        }
-        if (passwordInput && credRes.data.password) {
-          setNativeInputValue(passwordInput, credRes.data.password);
-        }
-        closeAutofillPopover();
-      });
+      btn.addEventListener('click', () => void fillMatchItem(m.id));
       pop.appendChild(btn);
     });
   };
@@ -685,6 +755,24 @@ document.addEventListener(
       isIdentifierLikeInput(target)
     ) {
       attachBadgeToInput(target);
+      // Google Password Manager style: if vault is already unlocked and has matching
+      // logins for this exact domain, open the 1-click suggestion dropdown right away!
+      if (!activePopoverHost) {
+        void sendBg<PageAutofillStatus>({
+          type: 'GET_PAGE_AUTOFILL',
+          pageUrl: window.location.href,
+        }).then((res) => {
+          if (
+            res.ok &&
+            res.data?.unlocked &&
+            res.data.matches.length > 0 &&
+            document.activeElement === target &&
+            !activePopoverHost
+          ) {
+            void openAutofillPopoverFor(target);
+          }
+        });
+      }
     }
   },
   true,

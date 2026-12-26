@@ -1,0 +1,123 @@
+rules_version = '2';
+
+// =============================================================================
+// Assumed Data Model — Talachabi Zero-Knowledge QR Device Pairing
+// =============================================================================
+//
+// Project: talachabi-vault-2026
+// Security Model: Capability-based ephemeral relay for unauthenticated target
+//   devices during WhatsApp-style QR pairing. Payloads are strictly client-side
+//   libsodium crypto_box_seal (X25519 + XSalsa20-Poly1305) ciphertexts; no
+//   plaintext or PII is ever written to Firestore.
+//
+// Collection: qr_pairing
+// Document ID: {sessionId}
+//   - High-entropy URL-safe random token: 24..64 chars matching ^[A-Za-z0-9_-]+$
+//     (>= 144 bits of entropy for base64url tokens).
+// Fields (all required, immutable once created, no extraneous fields allowed):
+//   - v: int (required, immutable, must equal 1)
+//       Protocol schema version.
+//   - ct: string (required, immutable, 1..950000 chars)
+//       Client-side libsodium crypto_box_seal ciphertext (zero plaintext).
+//   - expiresAt: timestamp (required, immutable, request.time < expiresAt <= request.time + 5m)
+//       Ephemeral session expiry timestamp (5-minute maximum TTL).
+//
+// Access Patterns:
+//   - list:   ALWAYS DENIED (prevents collection enumeration/scraping).
+//   - create: Allowed for a valid high-entropy sessionId with strict schema,
+//             type, size, and 5-minute TTL validation.
+//   - get:    Allowed for a valid high-entropy sessionId when the document does
+//             not yet exist (enables listen-before-create onSnapshot/polling)
+//             OR when the existing document has not expired (expiresAt > request.time).
+//   - update: ALWAYS DENIED (immutable once created; prevents tampering/overwrite).
+//   - delete: Allowed for a valid high-entropy sessionId (burn-after-reading by
+//             the receiving device immediately after unsealing ciphertext).
+//   - All other collections & subcollections: DEFAULT DENY.
+//
+// =============================================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =========================================================================
+    // Helper Functions
+    // =========================================================================
+
+    // Verify high-entropy URL-safe session token (24..64 chars, >= 144-bit base64url)
+    function isValidSessionId(sessionId) {
+      return sessionId is string &&
+             sessionId.size() >= 24 &&
+             sessionId.size() <= 64 &&
+             sessionId.matches('^[A-Za-z0-9_-]+$');
+    }
+
+    // Verify document contains exact allowed and required fields (no omissions, no pollution)
+    function hasExactFields(fields) {
+      return request.resource.data.keys().hasOnly(fields) &&
+             request.resource.data.keys().hasAll(fields);
+    }
+
+    // Verify expiresAt is strictly in the future and at most 5 minutes from server time
+    function isValidExpiry(expiresAt) {
+      return expiresAt is timestamp &&
+             expiresAt > request.time &&
+             expiresAt <= request.time + duration.value(5, 'm');
+    }
+
+    // Verify an existing document is unexpired
+    function isUnexpiredDoc() {
+      return resource != null &&
+             resource.data.expiresAt is timestamp &&
+             resource.data.expiresAt > request.time;
+    }
+
+    // =========================================================================
+    // Domain Validators
+    // =========================================================================
+
+    // Validate QR pairing relay document schema, types, size bounds, and TTL
+    function isValidQrPairingPayload(data) {
+      return hasExactFields(['v', 'ct', 'expiresAt']) &&
+             data.v is int &&
+             data.v == 1 &&
+             data.ct is string &&
+             data.ct.size() > 0 &&
+             data.ct.size() <= 950000 &&
+             isValidExpiry(data.expiresAt);
+    }
+
+    // =========================================================================
+    // Ephemeral QR Device Pairing Relay Collection
+    // =========================================================================
+
+    match /qr_pairing/{sessionId} {
+      // NEVER allow listing/querying the collection
+      allow list: if false;
+
+      // Allow single-doc get only for a valid high-entropy sessionId.
+      // Permits resource == null so the receiving device can subscribe via
+      // onSnapshot/getDoc while waiting for the sender to upload the ciphertext;
+      // once created, strictly enforces expiresAt > request.time.
+      allow get: if isValidSessionId(sessionId) &&
+                    (resource == null || isUnexpiredDoc());
+
+      // Allow create only with a valid high-entropy sessionId and valid payload
+      allow create: if isValidSessionId(sessionId) &&
+                       isValidQrPairingPayload(request.resource.data);
+
+      // Immutable once created — prevents tampering or overwriting
+      allow update: if false;
+
+      // Allow burn-after-reading delete for a valid high-entropy sessionId
+      allow delete: if isValidSessionId(sessionId);
+    }
+
+    // =========================================================================
+    // Default Deny — All Other Collections & Subcollections
+    // =========================================================================
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

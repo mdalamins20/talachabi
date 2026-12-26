@@ -7,12 +7,14 @@ import {
   deriveKek,
   derivePendingSaveKeypair,
   encryptItemJson,
+  generateEphemeralBoxKeypair,
   generatePassphrase,
   generatePassword,
   getSodium,
   sealPendingLoginJson,
   toBase64,
   unsealPendingLoginJson,
+  unsealWithKeypair,
   unwrapVaultKeyWithPassword,
   wrapVaultKeyWithPassword,
   zeroBytes,
@@ -100,6 +102,29 @@ describe('Extension libsodium crypto guarantees', () => {
     zeroBytes(vk);
     zeroBytes(wrongVk);
     zeroBytes(kp.privateKey);
+  });
+
+  it('seals and unseals ephemeral X25519 QR device pairing payloads', async () => {
+    const sodium = await getSodium();
+    const targetKp = generateEphemeralBoxKeypair(sodium);
+    const wrongKp = generateEphemeralBoxKeypair(sodium);
+    const payload = JSON.stringify({ v: 1, vkB64: 'test-vk-b64' });
+
+    const sealed = sealPendingLoginJson(
+      sodium,
+      payload,
+      toBase64(sodium, targetKp.publicKey),
+    );
+    expect(sealed).not.toContain('test-vk-b64');
+    expect(
+      unsealWithKeypair(sodium, sealed, targetKp.publicKey, targetKp.privateKey),
+    ).toBe(payload);
+    expect(() =>
+      unsealWithKeypair(sodium, sealed, wrongKp.publicKey, wrongKp.privateKey),
+    ).toThrow(CryptoError);
+
+    zeroBytes(targetKp.privateKey);
+    zeroBytes(wrongKp.privateKey);
   });
 });
 

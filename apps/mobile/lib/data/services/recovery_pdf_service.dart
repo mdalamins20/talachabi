@@ -117,7 +117,36 @@ class RecoveryPdfService {
                 ],
               ),
             ),
-            pw.SizedBox(height: 24),
+            pw.SizedBox(height: 16),
+            pw.Text(
+              'DIRECT COPY / PASTE FORMAT',
+              style: const pw.TextStyle(
+                fontSize: 9.5,
+                fontWeight: pw.FontWeight.bold,
+                color: PdfColors.grey700,
+              ),
+            ),
+            pw.SizedBox(height: 6),
+            pw.Container(
+              width: double.infinity,
+              padding: const pw.EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: 10,
+              ),
+              decoration: pw.BoxDecoration(
+                color: PdfColors.white,
+                border: pw.Border.all(color: PdfColors.grey400),
+                borderRadius: pw.BorderRadius.circular(6),
+              ),
+              child: pw.Text(
+                formattedRecoveryKey,
+                style: pw.TextStyle(
+                  font: pw.Font.courierBold(),
+                  fontSize: 10.5,
+                ),
+              ),
+            ),
+            pw.SizedBox(height: 20),
             pw.Text(
               'Created: $dateStr',
               style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey700),

@@ -52,6 +52,42 @@ object AutofillStructureParser {
         "com.kiwibrowser.browser",
     )
 
+    fun parseAll(structures: List<AssistStructure>): ParsedAutofillForm? {
+        if (structures.isEmpty()) return null
+        var bestPkg = ""
+        var bestDomain: String? = null
+        var bestIsBrowser = false
+        var bestUserId: AutofillId? = null
+        var bestPassId: AutofillId? = null
+        var bestUserVal: String? = null
+        var bestPassVal: String? = null
+
+        for (structure in structures) {
+            val parsed = parse(structure) ?: continue
+            if (parsed.packageName.isNotEmpty()) bestPkg = parsed.packageName
+            if (parsed.isBrowser) bestIsBrowser = true
+            if (!parsed.webDomain.isNullOrEmpty()) bestDomain = parsed.webDomain
+            if (parsed.usernameId != null) bestUserId = parsed.usernameId
+            if (parsed.passwordId != null) bestPassId = parsed.passwordId
+            if (!parsed.usernameValue.isNullOrBlank()) bestUserVal = parsed.usernameValue
+            if (!parsed.passwordValue.isNullOrEmpty()) bestPassVal = parsed.passwordValue
+        }
+
+        if (bestPkg.isEmpty()) return null
+        val merged = ParsedAutofillForm(
+            packageName = bestPkg,
+            webDomain = bestDomain,
+            isBrowser = bestIsBrowser,
+            usernameId = bestUserId,
+            passwordId = bestPassId,
+            usernameValue = bestUserVal,
+            passwordValue = bestPassVal,
+        )
+        if (!merged.hasFillableFields) return null
+        if (merged.isBrowser && merged.webDomain.isNullOrEmpty()) return null
+        return merged
+    }
+
     fun parse(structure: AssistStructure): ParsedAutofillForm? {
         val pkg = structure.activityComponent?.packageName?.trim().orEmpty()
         if (pkg.isEmpty() || pkg == SELF_PACKAGE) return null
@@ -64,6 +100,7 @@ object AutofillStructureParser {
         var fallbackCandidateId: AutofillId? = null
         var fallbackCandidateValue: String? = null
         var focusedWebDomain: String? = null
+        val inputFieldDomains = linkedSetOf<String>()
         val seenWebDomains = linkedSetOf<String>()
 
         fun visit(node: AssistStructure.ViewNode, inheritedDomain: String?) {
@@ -82,15 +119,21 @@ object AutofillStructureParser {
                 val textVal = extractTextValue(node)
                 when (fieldKind) {
                     FieldKind.PASSWORD -> {
-                        if (passwordId == null || node.isFocused) {
+                        if (effectiveDomain != null) inputFieldDomains.add(effectiveDomain)
+                        if (passwordId == null || node.isFocused || !textVal.isNullOrEmpty()) {
                             passwordId = autofillId
-                            passwordValue = textVal
+                            if (!textVal.isNullOrEmpty() || passwordValue.isNullOrEmpty()) {
+                                passwordValue = textVal
+                            }
                         }
                     }
                     FieldKind.USERNAME -> {
-                        if (usernameId == null || node.isFocused) {
+                        if (effectiveDomain != null) inputFieldDomains.add(effectiveDomain)
+                        if (usernameId == null || node.isFocused || !textVal.isNullOrBlank()) {
                             usernameId = autofillId
-                            usernameValue = textVal
+                            if (!textVal.isNullOrBlank() || usernameValue.isNullOrBlank()) {
+                                usernameValue = textVal
+                            }
                         }
                     }
                     FieldKind.OTHER -> {
@@ -122,10 +165,12 @@ object AutofillStructureParser {
             usernameValue = fallbackCandidateValue
         }
 
-        // Security: If a browser page exposes multiple distinct webDomains (e.g., cross-origin iframe),
-        // trust ONLY the focused node's ancestor domain; fail-closed if ambiguous.
+        // Security: Prefer focused node's domain or the exact domain of the login input
+        // nodes themselves (so unrelated ad/reCAPTCHA iframes on the page never break
+        // detection or saving, while conflicting login-input origins still fail-closed!).
         val resolvedDomain = when {
             focusedWebDomain != null -> focusedWebDomain
+            inputFieldDomains.size == 1 -> inputFieldDomains.first()
             seenWebDomains.size == 1 -> seenWebDomains.first()
             else -> null
         }
@@ -153,7 +198,14 @@ object AutofillStructureParser {
         val htmlTag = node.htmlInfo?.tag?.lowercase()
         if (htmlTag == "input") {
             val typeAttr = htmlAttr(node, "type")?.lowercase() ?: "text"
-            return typeAttr in setOf("text", "email", "password", "tel", "search")
+            return typeAttr in setOf("text", "email", "password", "tel", "number", "search")
+        }
+        val inputClass = node.inputType and InputType.TYPE_MASK_CLASS
+        if (inputClass == InputType.TYPE_CLASS_TEXT ||
+            inputClass == InputType.TYPE_CLASS_PHONE ||
+            inputClass == InputType.TYPE_CLASS_NUMBER
+        ) {
+            return true
         }
         val className = node.className.orEmpty()
         return className.contains("EditText", ignoreCase = true) ||

@@ -35,6 +35,11 @@
 # Keep AndroidX Autofill inline suggestion classes
 -keep class androidx.autofill.** { *; }
 
+# Keep ZXing Embedded QR scanner classes intact under R8
+-keep class com.journeyapps.barcodescanner.** { *; }
+-keep class com.google.zxing.** { *; }
+-dontwarn com.journeyapps.barcodescanner.**
+
 # Keep Google Sign-In & Firebase Auth classes invoked via reflection
 -keep class com.google.firebase.auth.** { *; }
 -keep class com.google.android.gms.auth.** { *; }

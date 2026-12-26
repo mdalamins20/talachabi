@@ -1,4 +1,7 @@
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -68,6 +71,29 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       onShowHelp: () => showDesktopShortcutsDialog(context),
     );
 
+    final navItems = <_NavDestination>[
+      _NavDestination(
+        icon: LucideIcons.keyRound,
+        activeIcon: LucideIcons.lockKeyhole,
+        label: l10n.navVault,
+      ),
+      _NavDestination(
+        icon: LucideIcons.wandSparkles,
+        activeIcon: LucideIcons.wandSparkles,
+        label: l10n.navGenerator,
+      ),
+      _NavDestination(
+        icon: LucideIcons.shieldCheck,
+        activeIcon: LucideIcons.shieldCheck,
+        label: l10n.navHealth,
+      ),
+      _NavDestination(
+        icon: LucideIcons.slidersHorizontal,
+        activeIcon: LucideIcons.slidersHorizontal,
+        label: l10n.navSettings,
+      ),
+    ];
+
     return CallbackShortcuts(
       bindings: bindings,
       child: Focus(
@@ -79,34 +105,13 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                 constraints.maxWidth >= HomeShell.desktopRailBreakpoint;
             if (!useSidebar) {
               return Scaffold(
+                resizeToAvoidBottomInset: false,
                 body: widget.navigationShell,
-                bottomNavigationBar: Container(
-                  decoration: BoxDecoration(
-                    border: Border(top: BorderSide(color: c.border)),
-                  ),
-                  child: NavigationBar(
-                    key: const Key('mobile_bottom_nav'),
-                    selectedIndex: widget.navigationShell.currentIndex,
-                    onDestinationSelected: _goBranch,
-                    destinations: [
-                      NavigationDestination(
-                        icon: const Icon(LucideIcons.shield),
-                        label: l10n.navVault,
-                      ),
-                      NavigationDestination(
-                        icon: const Icon(LucideIcons.sparkles),
-                        label: l10n.navGenerator,
-                      ),
-                      NavigationDestination(
-                        icon: const Icon(LucideIcons.heartPulse),
-                        label: l10n.navHealth,
-                      ),
-                      NavigationDestination(
-                        icon: const Icon(LucideIcons.settings),
-                        label: l10n.navSettings,
-                      ),
-                    ],
-                  ),
+                bottomNavigationBar: _MobileFloatingNavBar(
+                  key: const Key('mobile_bottom_nav'),
+                  selectedIndex: widget.navigationShell.currentIndex,
+                  onSelect: _goBranch,
+                  items: navItems,
                 ),
               );
             }
@@ -124,24 +129,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                     onShowShortcuts: () => showDesktopShortcutsDialog(context),
                     onLockVault: () =>
                         ref.read(vaultSessionProvider.notifier).lock(),
-                    items: [
-                      _SidebarDestination(
-                        icon: LucideIcons.shield,
-                        label: l10n.navVault,
-                      ),
-                      _SidebarDestination(
-                        icon: LucideIcons.sparkles,
-                        label: l10n.navGenerator,
-                      ),
-                      _SidebarDestination(
-                        icon: LucideIcons.heartPulse,
-                        label: l10n.navHealth,
-                      ),
-                      _SidebarDestination(
-                        icon: LucideIcons.settings,
-                        label: l10n.navSettings,
-                      ),
-                    ],
+                    items: navItems,
                   ),
                   VerticalDivider(width: 1, thickness: 1, color: c.border),
                   Expanded(child: widget.navigationShell),
@@ -156,11 +144,178 @@ class _HomeShellState extends ConsumerState<HomeShell> {
 }
 
 @immutable
-class _SidebarDestination {
-  const _SidebarDestination({required this.icon, required this.label});
+class _NavDestination {
+  const _NavDestination({
+    required this.icon,
+    required this.activeIcon,
+    required this.label,
+  });
 
   final IconData icon;
+  final IconData activeIcon;
   final String label;
+}
+
+/// Floating frosted-glass pill bottom navigation bar for mobile.
+/// Highlights BOTH icon and label together inside a unified brass-gold pill.
+class _MobileFloatingNavBar extends StatelessWidget {
+  const _MobileFloatingNavBar({
+    super.key,
+    required this.selectedIndex,
+    required this.onSelect,
+    required this.items,
+  });
+
+  final int selectedIndex;
+  final ValueChanged<int> onSelect;
+  final List<_NavDestination> items;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.tc;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    return RepaintBoundary(
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            TalachabiSpace.md,
+            TalachabiSpace.xs,
+            TalachabiSpace.md,
+            TalachabiSpace.sm,
+          ),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(24),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: isDark ? 0.38 : 0.08),
+                  blurRadius: 24,
+                  offset: const Offset(0, 8),
+                ),
+              ],
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(24),
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                child: Container(
+                  padding: const EdgeInsets.all(6),
+                  decoration: BoxDecoration(
+                    color: c.surface.withValues(alpha: isDark ? 0.92 : 0.96),
+                    borderRadius: BorderRadius.circular(24),
+                    border: Border.all(color: c.border, width: 1),
+                  ),
+                  child: Row(
+                    children: [
+                      for (var i = 0; i < items.length; i++)
+                        Expanded(
+                          child: _MobileNavTab(
+                            item: items[i],
+                            selected: selectedIndex == i,
+                            onTap: () {
+                              if (selectedIndex != i) {
+                                HapticFeedback.selectionClick();
+                              }
+                              onSelect(i);
+                            },
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MobileNavTab extends StatelessWidget {
+  const _MobileNavTab({
+    required this.item,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final _NavDestination item;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.tc;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final duration =
+        reduceMotion ? Duration.zero : const Duration(milliseconds: 200);
+    final fgColor = selected ? c.primary : c.textMuted;
+
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: item.label,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(18),
+          splashColor: c.primary.withValues(alpha: 0.14),
+          highlightColor: c.primary.withValues(alpha: 0.08),
+          child: AnimatedContainer(
+            duration: duration,
+            curve: Curves.easeOutCubic,
+            constraints: const BoxConstraints(minHeight: 54),
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
+            decoration: BoxDecoration(
+              color: selected
+                  ? c.primary.withValues(alpha: 0.16)
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(
+                color: selected
+                    ? c.primary.withValues(alpha: 0.42)
+                    : Colors.transparent,
+                width: 1,
+              ),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                AnimatedScale(
+                  scale: selected ? 1.08 : 1.0,
+                  duration: duration,
+                  curve: Curves.easeOutCubic,
+                  child: Icon(
+                    selected ? item.activeIcon : item.icon,
+                    size: 21,
+                    color: fgColor,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  item.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        fontSize: 11.5,
+                        height: 1.25,
+                        color: fgColor,
+                        fontWeight:
+                            selected ? FontWeight.w700 : FontWeight.w500,
+                      ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// Custom Desktop Sidebar where active & hover states highlight BOTH the icon
@@ -181,7 +336,7 @@ class _DesktopSidebar extends StatelessWidget {
   final ValueChanged<int> onSelect;
   final VoidCallback onShowShortcuts;
   final VoidCallback onLockVault;
-  final List<_SidebarDestination> items;
+  final List<_NavDestination> items;
 
   @override
   Widget build(BuildContext context) {
@@ -238,7 +393,7 @@ class _DesktopSidebar extends StatelessWidget {
               for (var i = 0; i < items.length; i++) ...[
                 _SidebarNavTile(
                   key: Key('desktop_sidebar_item_$i'),
-                  icon: items[i].icon,
+                  icon: selectedIndex == i ? items[i].activeIcon : items[i].icon,
                   label: items[i].label,
                   selected: selectedIndex == i,
                   extended: extended,

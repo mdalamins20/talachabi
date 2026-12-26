@@ -52,11 +52,44 @@ class RecoveryKeyCodec {
     return grouped.toString();
   }
 
-  /// Decodes a Base32 Recovery Key string (ignores whitespace and hyphens, case-insensitive).
-  static Uint8List decode(String formatted) {
-    final cleaned = formatted
+  static const int expectedGroupCount = 13;
+  static const int groupSize = 4;
+
+  /// Strips PDF group numbers (`01. `, `02. `, ..., `13. `), hyphens, en/em dashes,
+  /// and whitespace, returning uppercase Base32 characters only.
+  static String normalizeRaw(String input) {
+    // Strip numbered prefixes copied from the downloaded Recovery PDF (e.g. "01. ABCD", "13) WXYZ").
+    final withoutIndices = input.replaceAll(
+      RegExp(r'(?:^|[\s,;]+)(?:0?[1-9]|1[0-3])\s*[.):]\s*'),
+      ' ',
+    );
+    return withoutIndices
         .toUpperCase()
-        .replaceAll(RegExp(r'[\s\-]'), '');
+        .replaceAll(RegExp(r'[\s\-–—_]+'), '');
+  }
+
+  /// Formats any partial or full Recovery Key input into uppercase 4-char hyphenated
+  /// groups (`XXXX-XXXX-...`) matching the exact Copy & PDF export format.
+  static String formatInput(String input) {
+    final cleaned = normalizeRaw(input)
+        .replaceAll(RegExp('[^$_alphabet]'), '');
+    final capped = cleaned.length > expectedRawCharLength
+        ? cleaned.substring(0, expectedRawCharLength)
+        : cleaned;
+    final buf = StringBuffer();
+    for (var i = 0; i < capped.length; i++) {
+      if (i > 0 && i % groupSize == 0) {
+        buf.write('-');
+      }
+      buf.write(capped[i]);
+    }
+    return buf.toString();
+  }
+
+  /// Decodes a Base32 Recovery Key string (supports hyphenated copy format,
+  /// PDF numbered `01. XXXX` format, multi-line text, and case-insensitive input).
+  static Uint8List decode(String formatted) {
+    final cleaned = normalizeRaw(formatted);
 
     if (cleaned.length != expectedRawCharLength) {
       throw InvalidKeyFormatException(

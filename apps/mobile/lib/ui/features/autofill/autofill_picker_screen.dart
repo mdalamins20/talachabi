@@ -25,17 +25,44 @@ class AutofillPickerScreen extends ConsumerStatefulWidget {
 
 class _AutofillPickerScreenState extends ConsumerState<AutofillPickerScreen> {
   bool _filling = false;
+  bool _autoFillAttempted = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _autoFillAttempted) return;
+      _autoFillAttempted = true;
+      final req = ref.read(autofillProvider).pendingRequest;
+      if (req is! AutofillFillRequest) return;
+      final recentlyAuthed = ref
+          .read(vaultSessionProvider.notifier)
+          .recentlyAuthenticatedForAutofill;
+      if (!recentlyAuthed) return;
+      final items = ref.read(vaultSessionProvider).credentialItems;
+      final matches = AutofillMatcher.findMatches(items, req.target);
+      // Google Password Manager experience: when user JUST unlocked specifically
+      // for this fill request and there is 1 exact match, fill it immediately!
+      if (matches.length == 1) {
+        _onSelectItem(matches.first);
+      }
+    });
+  }
 
   Future<void> _onSelectItem(VaultItem item) async {
     if (_filling) return;
     setState(() => _filling = true);
     final l10n = AppLocalizations.of(context);
+    final recentlyAuthed = ref
+        .read(vaultSessionProvider.notifier)
+        .recentlyAuthenticatedForAutofill;
     try {
       final outcome = await ref
           .read(autofillProvider.notifier)
           .authenticateAndFill(
             item: item,
             biometricReason: l10n.autofillBiometricPrompt(item.title),
+            skipRedundantBiometric: recentlyAuthed,
           );
       if (!mounted) return;
       switch (outcome) {

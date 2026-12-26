@@ -168,7 +168,10 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
                 children: [
                   Row(
                     children: [
-                      ItemAvatar(title: item.title, size: 54),
+                      Hero(
+                        tag: 'vault_avatar_${item.id}',
+                        child: ItemAvatar(title: item.title, size: 54),
+                      ),
                       const SizedBox(width: TalachabiSpace.md),
                       Expanded(
                         child: Column(
