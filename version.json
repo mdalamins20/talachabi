@@ -1,49 +1,55 @@
 {
-  "latest_version": "2026.12.12",
-  "latest_version_code": 13,
-  "min_supported_version_code": 13,
+  "latest_version": "2026.12.26",
+  "latest_version_code": 14,
+  "min_supported_version_code": 14,
   "mandatory": true,
-  "released_at": "2026-12-12T00:26:03+06:00",
-  "release_url": "https://github.com/mdalamins20/talachabi/releases/tag/v2026.12.12%2B13",
+  "released_at": "2026-12-26T17:58:46+06:00",
+  "release_url": "https://github.com/mdalamins20/talachabi/releases/tag/v2026.12.26%2B14",
   "web_app_url": "https://talachabi.web.app/app",
   "changelog": [
-    "✨ Passwordless sealed autofill save, web vault, direct downloads & desktop installers"
+    "✨ WhatsApp-style zero-knowledge QR login, autofill UX fixes, recovery key parser & UI refresh"
   ],
   "apks": {
     "arm64-v8a": {
-      "url": "https://github.com/mdalamins20/talachabi/releases/download/v2026.12.12%2B13/Talachabi-v2026.12.12-b13-arm64-v8a.apk",
-      "sha256": "c0f2be87fda83a503d5002bd9a338252bc0b8fd436a775e507110c07bf8688b8",
-      "size_mb": 24.77
+      "url": "https://github.com/mdalamins20/talachabi/releases/download/v2026.12.26%2B14/Talachabi-v2026.12.26-b14-arm64-v8a.apk",
+      "sha256": "d5a64b521d3ef12da316be3012755991b5e987497f4ff65d32d31cd47ab93f6e",
+      "size_mb": 25.12
     },
     "armeabi-v7a": {
-      "url": "https://github.com/mdalamins20/talachabi/releases/download/v2026.12.12%2B13/Talachabi-v2026.12.12-b13-armeabi-v7a.apk",
-      "sha256": "ea2acbd93e1d12ba7186d1afe677d34c63a22b00e7f6cf3f6a3296ab64f417a0",
-      "size_mb": 23.17
+      "url": "https://github.com/mdalamins20/talachabi/releases/download/v2026.12.26%2B14/Talachabi-v2026.12.26-b14-armeabi-v7a.apk",
+      "sha256": "3261dd13f113be13d785b1572ae5b4d9cb6fbf7e0158e85aeacacb33e37ee591",
+      "size_mb": 23.49
     },
     "x86_64": {
-      "url": "https://github.com/mdalamins20/talachabi/releases/download/v2026.12.12%2B13/Talachabi-v2026.12.12-b13-x86_64.apk",
-      "sha256": "99d33701a4e52e458564ac7bc1c37d9d2b1350f33a5dd9d0bf8d4093c3323f42",
-      "size_mb": 26.26
+      "url": "https://github.com/mdalamins20/talachabi/releases/download/v2026.12.26%2B14/Talachabi-v2026.12.26-b14-x86_64.apk",
+      "sha256": "1a91d8faa46b55bae754ce0799de9fbf0369bed170a85874ad0720336963822b",
+      "size_mb": 26.61
     }
   },
   "downloads": {
     "extension": {
-      "filename": "Talachabi-v2026.12.12-b13-chrome-extension.zip",
-      "url": "https://github.com/mdalamins20/talachabi/releases/download/v2026.12.12%2B13/Talachabi-v2026.12.12-b13-chrome-extension.zip",
-      "sha256": "90355544f1df93ab4e1903d56e25b5e2ab7053d43d2fd0b4cc60c3aa53095817",
-      "size_mb": 1.17
+      "filename": "Talachabi-v2026.12.26-b14-chrome-extension.zip",
+      "url": "https://github.com/mdalamins20/talachabi/releases/download/v2026.12.26%2B14/Talachabi-v2026.12.26-b14-chrome-extension.zip",
+      "sha256": "c5b137f1dedea4eaed8eeaf62d436a2d5be22cd322e625a03aec097c2fd736b3",
+      "size_mb": 1.18
     },
     "linux": {
-      "filename": "Talachabi-v2026.12.12-b13-linux-x64.deb",
-      "url": "https://github.com/mdalamins20/talachabi/releases/download/v2026.12.12%2B13/Talachabi-v2026.12.12-b13-linux-x64.deb",
-      "sha256": "080b919b8191398bcc3fe5886d9a386f1d0340c2797dc89541be7de07d6d314b",
-      "size_mb": 14.17
+      "filename": "Talachabi-v2026.12.26-b14-linux-x64.deb",
+      "url": "https://github.com/mdalamins20/talachabi/releases/download/v2026.12.26%2B14/Talachabi-v2026.12.26-b14-linux-x64.deb",
+      "sha256": "ef6ce14efd504a1a53efbec942b5ff7620fecaed17a00f5b29a0c22d99a73653",
+      "size_mb": 14.2
     },
     "windows": {
-      "filename": "Talachabi-v2026.12.12-b13-windows-x64-setup.exe",
-      "url": "https://github.com/mdalamins20/talachabi/releases/download/v2026.12.12%2B13/Talachabi-v2026.12.12-b13-windows-x64-setup.exe",
-      "sha256": "3701afea2c2e72af5088a85ebd35042813ed867b51d3e2649ade5942ff90b4d2",
-      "size_mb": 17.23
+      "filename": "Talachabi-v2026.12.26-b14-windows-x64-setup.exe",
+      "url": "https://github.com/mdalamins20/talachabi/releases/download/v2026.12.26%2B14/Talachabi-v2026.12.26-b14-windows-x64-setup.exe",
+      "sha256": "8bba7541ab1d3c2923f2757e2225eabebdf5b89abbec2533df321586f60a3b88",
+      "size_mb": 17.26
+    },
+    "ios": {
+      "filename": "Talachabi-v2026.12.26-b14-ios-unsigned.ipa",
+      "url": "https://github.com/mdalamins20/talachabi/releases/download/v2026.12.26%2B14/Talachabi-v2026.12.26-b14-ios-unsigned.ipa",
+      "sha256": "f1bb0351974ce3506e418a5a054a35e47c065f0780d4bae2dd8347377f33e406",
+      "size_mb": 15.77
     }
   }
 }
