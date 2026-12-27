@@ -7,15 +7,25 @@ import {
   pollQrPairingOnce,
   type QrPairingSession,
 } from '../sync/qrPairing';
+import type { PopupStateSnapshot, RuntimeResponse } from './messages';
 import type { VaultEnvelope } from '../vault/types';
 
 interface QrLoginBoxProps {
   deviceLabel: string;
   locale: 'en' | 'bn';
   qrSize?: number;
-  onPaired: (result: {
+  /**
+   * When true (Chrome Extension popup), the ephemeral X25519 keypair is stored
+   * inside the Service Worker's RAM-only `chrome.storage.session` so closing
+   * the popup while scanning/copying NEVER destroys the active QR session!
+   */
+  useExtensionServiceWorker?: boolean;
+  onExtensionPaired?: (snapshot: PopupStateSnapshot) => void;
+  onPaired?: (result: {
+    deviceId: string;
     envelope: VaultEnvelope;
-    vkB64: string;
+    syncRoomId?: string | null;
+    vkB64?: string;
     accountEmail: string | null;
   }) => Promise<void> | void;
 }
@@ -24,11 +34,20 @@ export function QrLoginBox({
   deviceLabel,
   locale,
   qrSize = 188,
+  useExtensionServiceWorker = false,
+  onExtensionPaired,
   onPaired,
 }: QrLoginBoxProps) {
   const isBn = locale === 'bn';
   const sessionRef = useRef<QrPairingSession | null>(null);
+  const expiresAtRef = useRef<number>(Date.now() + 180_000);
   const pairingBusyRef = useRef(false);
+  const linkingRef = useRef(false);
+  const onPairedRef = useRef(onPaired);
+  const onExtPairedRef = useRef(onExtensionPaired);
+
+  onPairedRef.current = onPaired;
+  onExtPairedRef.current = onExtensionPaired;
 
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [qrUri, setQrUri] = useState<string>('');
@@ -37,85 +56,156 @@ export function QrLoginBox({
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const startFreshSession = useCallback(async () => {
-    disposeQrPairingSession(sessionRef.current);
-    sessionRef.current = null;
-    pairingBusyRef.current = false;
-    setError(null);
-    setLinking(false);
+  const renderQrImage = useCallback(
+    async (uri: string, expiresAtMs: number) => {
+      setQrUri(uri);
+      expiresAtRef.current = expiresAtMs;
+      setSecondsLeft(Math.max(1, Math.ceil((expiresAtMs - Date.now()) / 1000)));
+      const url = await QRCode.toDataURL(uri, {
+        width: qrSize,
+        margin: 2,
+        errorCorrectionLevel: 'M',
+        color: { dark: '#0E1116', light: '#FFFFFF' },
+      });
+      setQrDataUrl(url);
+    },
+    [qrSize],
+  );
 
-    const sodium = await getSodium();
-    const session = createQrPairingSession(sodium, deviceLabel);
-    sessionRef.current = session;
-    setQrUri(session.qrUri);
-    setSecondsLeft(Math.ceil((session.expiresAtMs - Date.now()) / 1000));
+  const startSession = useCallback(
+    async (forceRefresh = false) => {
+      setError(null);
+      linkingRef.current = false;
+      setLinking(false);
+      pairingBusyRef.current = false;
 
-    const url = await QRCode.toDataURL(session.qrUri, {
-      width: qrSize,
-      margin: 2,
-      errorCorrectionLevel: 'M',
-      color: {
-        dark: '#0E1116',
-        light: '#FFFFFF',
-      },
-    });
-    setQrDataUrl(url);
-  }, [deviceLabel, qrSize]);
+      if (useExtensionServiceWorker && typeof chrome !== 'undefined' && chrome.runtime) {
+        const res = await new Promise<
+          RuntimeResponse<{ qrUri: string; expiresAtMs: number }>
+        >((resolve) => {
+          chrome.runtime.sendMessage(
+            { type: 'GET_QR_PAIRING_SESSION', forceRefresh },
+            (r) => resolve(r ?? { ok: false, error: 'runtime_unavailable' }),
+          );
+        });
+        if (res.ok && res.data) {
+          await renderQrImage(res.data.qrUri, res.data.expiresAtMs);
+        } else {
+          setError(res.error ?? 'Could not create QR session');
+        }
+        return;
+      }
+
+      disposeQrPairingSession(sessionRef.current);
+      sessionRef.current = null;
+      const sodium = await getSodium();
+      const session = createQrPairingSession(sodium, deviceLabel);
+      sessionRef.current = session;
+      await renderQrImage(session.qrUri, session.expiresAtMs);
+    },
+    [deviceLabel, renderQrImage, useExtensionServiceWorker],
+  );
 
   useEffect(() => {
-    void startFreshSession();
+    void startSession(false);
     return () => {
       disposeQrPairingSession(sessionRef.current);
       sessionRef.current = null;
     };
-  }, [startFreshSession]);
+  }, [startSession]);
 
   useEffect(() => {
     const countdown = window.setInterval(() => {
-      const s = sessionRef.current;
-      if (!s) return;
-      const left = Math.ceil((s.expiresAtMs - Date.now()) / 1000);
+      const left = Math.ceil((expiresAtRef.current - Date.now()) / 1000);
       if (left <= 0) {
-        void startFreshSession();
+        void startSession(true);
       } else {
         setSecondsLeft(left);
       }
     }, 1000);
 
-    const poller = window.setInterval(() => {
-      const s = sessionRef.current;
-      if (!s || pairingBusyRef.current) return;
-      if (Date.now() >= s.expiresAtMs) return;
+    const runPoll = () => {
+      if (pairingBusyRef.current) return;
+      if (Date.now() >= expiresAtRef.current) return;
       pairingBusyRef.current = true;
 
       void (async () => {
         try {
+          if (
+            useExtensionServiceWorker &&
+            typeof chrome !== 'undefined' &&
+            chrome.runtime
+          ) {
+            const res = await new Promise<
+              RuntimeResponse<{
+                paired: boolean;
+                snapshot?: PopupStateSnapshot;
+                qrUri?: string;
+                expiresAtMs?: number;
+              }>
+            >((resolve) => {
+              chrome.runtime.sendMessage(
+                { type: 'POLL_QR_PAIRING_SESSION' },
+                (r) => resolve(r ?? { ok: false, error: 'runtime_unavailable' }),
+              );
+            });
+            if (!res.ok) {
+              setError(res.error ?? 'Pairing poll failed');
+              return;
+            }
+            setError(null);
+            if (res.data?.paired && res.data.snapshot) {
+              linkingRef.current = true;
+              setLinking(true);
+              onExtPairedRef.current?.(res.data.snapshot);
+            }
+            return;
+          }
+
+          const s = sessionRef.current;
+          if (!s) return;
           const sodium = await getSodium();
           const result = await pollQrPairingOnce(sodium, s);
+          setError(null);
           if (!result) return;
 
+          linkingRef.current = true;
           setLinking(true);
-          const vkB64 = toBase64(sodium, result.vaultKey);
+          const vkB64 = result.vaultKey
+            ? toBase64(sodium, result.vaultKey)
+            : undefined;
+          if (result.vaultKey) {
+            result.vaultKey.fill(0);
+          }
           disposeQrPairingSession(sessionRef.current);
           sessionRef.current = null;
-          await onPaired({
+          await onPairedRef.current?.({
+            deviceId: result.deviceId,
             envelope: result.envelope,
+            syncRoomId: result.syncRoomId ?? null,
             vkB64,
             accountEmail: result.accountEmail,
           });
-        } catch {
-          // Transient poll failures simply retry on next tick unless unsealing failed.
+        } catch (err) {
+          linkingRef.current = false;
+          setLinking(false);
+          setError(err instanceof Error ? err.message : 'Pairing failed');
         } finally {
           pairingBusyRef.current = false;
         }
       })();
-    }, 2500);
+    };
+
+    // Poll once immediately on open (catches approvals made while extension popup was closed!)
+    const initialKick = window.setTimeout(runPoll, 350);
+    const poller = window.setInterval(runPoll, 2500);
 
     return () => {
+      window.clearTimeout(initialKick);
       window.clearInterval(countdown);
       window.clearInterval(poller);
     };
-  }, [onPaired, startFreshSession]);
+  }, [startSession, useExtensionServiceWorker]);
 
   const mins = Math.floor(secondsLeft / 60);
   const secs = String(secondsLeft % 60).padStart(2, '0');
@@ -216,7 +306,7 @@ export function QrLoginBox({
       <div style={{ display: 'flex', gap: 8, width: '100%' }}>
         <button
           type="button"
-          onClick={() => void startFreshSession()}
+          onClick={() => void startSession(true)}
           disabled={linking}
           style={{
             flex: 1,

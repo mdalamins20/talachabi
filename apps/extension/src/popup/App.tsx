@@ -64,6 +64,7 @@ export function App() {
   const [tab, setTab] = useState<TabKey>('vault');
   const [toast, setToast] = useState<string | null>(null);
   const [showCreateForm, setShowCreateForm] = useState(false);
+  const [showQrOnLocked, setShowQrOnLocked] = useState(false);
 
   // Auth / Creation state
   const [masterPw, setMasterPw] = useState('');
@@ -458,58 +459,86 @@ export function App() {
             </p>
           </div>
 
-          {!snapshot.hasVault && !showCreateForm ? (
+          {snapshot.hasVault && (
+            <div className="row" style={{ gap: 6 }}>
+              <button
+                type="button"
+                className={`btn btn-sm ${showQrOnLocked ? 'btn-primary' : 'btn-outline'}`}
+                style={{ flex: 1 }}
+                onClick={() => setShowQrOnLocked(true)}
+              >
+                📱 {locale === 'bn' ? 'QR লগইন' : 'QR Login'}
+              </button>
+              <button
+                type="button"
+                className={`btn btn-sm ${!showQrOnLocked ? 'btn-primary' : 'btn-outline'}`}
+                style={{ flex: 1 }}
+                onClick={() => setShowQrOnLocked(false)}
+              >
+                🔑 {locale === 'bn' ? 'পাসওয়ার্ড' : 'Password'}
+              </button>
+            </div>
+          )}
+
+          {(!snapshot.hasVault && !showCreateForm) ||
+          (snapshot.hasVault && showQrOnLocked) ? (
             <>
               <QrLoginBox
                 deviceLabel="Chrome Extension"
                 locale={locale}
                 qrSize={170}
-                onPaired={async ({ envelope, vkB64, accountEmail }) => {
-                  const res = await sendRuntime<PopupStateSnapshot>({
-                    type: 'COMPLETE_QR_LOGIN',
-                    envelopeJson: JSON.stringify(envelope),
-                    vkB64,
-                    accountEmail,
-                  });
-                  if (res.ok && res.data) {
-                    setSnapshot(res.data);
-                    showToast(
-                      locale === 'bn'
-                        ? '✓ QR লগইন সম্পন্ন!'
-                        : '✓ Linked via QR!',
-                    );
-                  } else {
-                    setAuthError(res.error ?? 'QR login failed');
-                  }
+                useExtensionServiceWorker={true}
+                onExtensionPaired={(pairedSnapshot) => {
+                  setShowQrOnLocked(false);
+                  setSnapshot(pairedSnapshot);
+                  showToast(
+                    locale === 'bn'
+                      ? '✓ QR লিংক সম্পন্ন! সব ডেটা পেতে মাস্টার পাসওয়ার্ড দিন।'
+                      : '✓ Linked via QR! Enter your Master Password to unlock.',
+                  );
                 }}
               />
-              {authError && <p className="error-text">{authError}</p>}
-              <button
-                className="btn btn-outline"
-                disabled={busy}
-                onClick={async () => {
-                  setBusy(true);
-                  setAuthError(null);
-                  const res = await sendRuntime<PopupStateSnapshot>({
-                    type: 'SIGN_IN_GOOGLE',
-                  });
-                  setBusy(false);
-                  if (res.ok && res.data) {
-                    setSnapshot(res.data);
-                  } else {
-                    setAuthError(t.syncError);
-                  }
-                }}
-              >
-                {t.restoreDriveBtn}
-              </button>
-              <button
-                className="btn btn-outline"
-                disabled={busy}
-                onClick={() => setShowCreateForm(true)}
-              >
-                {t.createVaultBtn}
-              </button>
+              {snapshot.hasVault ? (
+                <button
+                  className="btn btn-outline"
+                  disabled={busy}
+                  onClick={() => setShowQrOnLocked(false)}
+                >
+                  {locale === 'bn'
+                    ? '← মাস্টার পাসওয়ার্ড দিয়ে আনলক করুন'
+                    : '← Back to Master Password'}
+                </button>
+              ) : (
+                <>
+                  {authError && <p className="error-text">{authError}</p>}
+                  <button
+                    className="btn btn-outline"
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      setAuthError(null);
+                      const res = await sendRuntime<PopupStateSnapshot>({
+                        type: 'SIGN_IN_GOOGLE',
+                      });
+                      setBusy(false);
+                      if (res.ok && res.data) {
+                        setSnapshot(res.data);
+                      } else {
+                        setAuthError(t.syncError);
+                      }
+                    }}
+                  >
+                    {t.restoreDriveBtn}
+                  </button>
+                  <button
+                    className="btn btn-outline"
+                    disabled={busy}
+                    onClick={() => setShowCreateForm(true)}
+                  >
+                    {t.createVaultBtn}
+                  </button>
+                </>
+              )}
             </>
           ) : (
             <>
@@ -581,7 +610,7 @@ export function App() {
                 {snapshot.hasVault ? t.unlockBtn : t.createVaultBtn}
               </button>
 
-              {!snapshot.hasVault && (
+              {!snapshot.hasVault ? (
                 <button
                   className="btn btn-outline"
                   disabled={busy}
@@ -590,6 +619,16 @@ export function App() {
                   {locale === 'bn'
                     ? '← QR কোড লগইনে ফিরে যান'
                     : '← Back to QR Login'}
+                </button>
+              ) : (
+                <button
+                  className="btn btn-outline"
+                  disabled={busy}
+                  onClick={() => setShowQrOnLocked(true)}
+                >
+                  {locale === 'bn'
+                    ? '📱 QR কোড দিয়ে লগইন করুন'
+                    : '📱 Log in with QR Code'}
                 </button>
               )}
             </>

@@ -17,6 +17,7 @@ import '../../core/theme/talachabi_colors.dart';
 import '../../core/theme/talachabi_typography.dart';
 import '../../core/widgets/talachabi_lock_icon.dart';
 import '../../core/widgets/warning_card.dart';
+import '../qr_login/qr_login_panel.dart';
 
 /// Spec Section 7.5: Large animated lock icon, master password field,
 /// biometric unlock button, exponential backoff after 5 attempts, and Recovery Key fallback.
@@ -32,6 +33,7 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
   bool _obscure = true;
   bool _animatingOpen = false;
   bool _autoHandledAutofill = false;
+  bool _desktopQrMode = false;
   String? _errorMessage;
   Timer? _countdownTimer;
 
@@ -40,6 +42,9 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      unawaited(
+        ref.read(vaultSessionProvider.notifier).checkRemoteRevocationNow(),
+      );
       final autofill = ref.read(autofillProvider);
       if (autofill.hasPendingSave || autofill.hasPendingFill) {
         _handleIncomingAutofillOnce(autofill);
@@ -117,9 +122,14 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
     if (pw.isEmpty) return;
 
     setState(() => _errorMessage = null);
-    final ok = await ref
-        .read(vaultSessionProvider.notifier)
-        .unlockWithPassword(pw);
+    bool ok = false;
+    try {
+      ok = await ref
+          .read(vaultSessionProvider.notifier)
+          .unlockWithPassword(pw);
+    } catch (_) {
+      ok = false;
+    }
 
     if (!mounted) return;
     if (ok) {
@@ -252,227 +262,353 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
                 ),
               Center(
                 child: SingleChildScrollView(
-              padding: const EdgeInsets.all(TalachabiSpace.lg),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 420),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                  if (pendingFill != null) ...[
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: TalachabiSpace.md,
-                        vertical: TalachabiSpace.sm,
-                      ),
-                      decoration: BoxDecoration(
-                        color: c.primary.withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color: c.primary.withValues(alpha: 0.45),
-                        ),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            pendingFill.target.isBrowser
-                                ? LucideIcons.globe
-                                : LucideIcons.smartphone,
-                            color: c.primary,
-                            size: 18,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              isBn
-                                  ? 'অটোফিলের জন্য আনলক করুন: ${pendingFill.target.displayTarget}'
-                                  : 'Unlock to autofill: ${pendingFill.target.displayTarget}',
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .labelMedium
-                                  ?.copyWith(
-                                    color: c.primary,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: TalachabiSpace.md),
-                  ],
-                  if (pendingSave != null) ...[
-                    Container(
-                      padding: const EdgeInsets.all(TalachabiSpace.md),
-                      decoration: BoxDecoration(
-                        color: c.surface,
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(
-                          color: c.primary.withValues(alpha: 0.65),
-                        ),
-                      ),
-                      child: Column(
+                  padding: const EdgeInsets.all(TalachabiSpace.lg),
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final wideDesktop = isDesktop &&
+                          constraints.maxWidth >= 760 &&
+                          pendingSave == null &&
+                          pendingFill == null;
+                      final passwordColumn = Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Row(
-                            children: [
-                              Icon(LucideIcons.keyRound, color: c.primary, size: 20),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  isBn
-                                      ? 'নতুন লগইন সেভ করুন (পাসওয়ার্ড লাগবে না)'
-                                      : 'Save new login (No password needed)',
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .titleSmall
-                                      ?.copyWith(color: c.primary),
+                          if (pendingFill != null) ...[
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: TalachabiSpace.md,
+                                vertical: TalachabiSpace.sm,
+                              ),
+                              decoration: BoxDecoration(
+                                color: c.primary.withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(
+                                  color: c.primary.withValues(alpha: 0.45),
                                 ),
                               ),
-                            ],
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            '${pendingSave.target.displayTarget}'
-                            '${pendingSave.username.isNotEmpty ? ' • ${pendingSave.username}' : ''}',
-                            style: Theme.of(context).textTheme.bodySmall,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          const SizedBox(height: 12),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: FilledButton.icon(
-                                  onPressed: () =>
-                                      _quickSaveWithoutPassword(pendingSave),
-                                  icon: const Icon(LucideIcons.shieldCheck, size: 18),
-                                  label: Text(
-                                    isBn ? 'এখনই সেভ করুন' : 'Save Now',
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    pendingFill.target.isBrowser
+                                        ? LucideIcons.globe
+                                        : LucideIcons.smartphone,
+                                    color: c.primary,
+                                    size: 18,
                                   ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      isBn
+                                          ? 'অটোফিলের জন্য আনলক করুন: ${pendingFill.target.displayTarget}'
+                                          : 'Unlock to autofill: ${pendingFill.target.displayTarget}',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .labelMedium
+                                          ?.copyWith(
+                                            color: c.primary,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: TalachabiSpace.md),
+                          ],
+                          if (pendingSave != null) ...[
+                            Container(
+                              padding: const EdgeInsets.all(TalachabiSpace.md),
+                              decoration: BoxDecoration(
+                                color: c.surface,
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border.all(
+                                  color: c.primary.withValues(alpha: 0.65),
                                 ),
                               ),
-                              const SizedBox(width: 8),
-                              OutlinedButton(
-                                onPressed: () => ref
-                                    .read(autofillProvider.notifier)
-                                    .clearPendingRequest(),
-                                child: Text(isBn ? 'বাদ দিন' : 'Dismiss'),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Icon(
+                                        LucideIcons.keyRound,
+                                        color: c.primary,
+                                        size: 20,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          isBn
+                                              ? 'নতুন লগইন সেভ করুন (পাসওয়ার্ড লাগবে না)'
+                                              : 'Save new login (No password needed)',
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .titleSmall
+                                              ?.copyWith(color: c.primary),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    '${pendingSave.target.displayTarget}'
+                                    '${pendingSave.username.isNotEmpty ? ' • ${pendingSave.username}' : ''}',
+                                    style:
+                                        Theme.of(context).textTheme.bodySmall,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  const SizedBox(height: 12),
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: FilledButton.icon(
+                                          onPressed: () =>
+                                              _quickSaveWithoutPassword(
+                                            pendingSave,
+                                          ),
+                                          icon: const Icon(
+                                            LucideIcons.shieldCheck,
+                                            size: 18,
+                                          ),
+                                          label: Text(
+                                            isBn
+                                                ? 'এখনই সেভ করুন'
+                                                : 'Save Now',
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      OutlinedButton(
+                                        onPressed: () => ref
+                                            .read(autofillProvider.notifier)
+                                            .clearPendingRequest(),
+                                        child: Text(isBn ? 'বাদ দিন' : 'Dismiss'),
+                                      ),
+                                    ],
+                                  ),
+                                ],
                               ),
+                            ),
+                            const SizedBox(height: TalachabiSpace.lg),
+                          ],
+                          if (session.justLinkedViaQr) ...[
+                            Container(
+                              padding: const EdgeInsets.all(TalachabiSpace.md),
+                              margin: const EdgeInsets.only(
+                                bottom: TalachabiSpace.md,
+                              ),
+                              decoration: BoxDecoration(
+                                color: c.success.withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(
+                                  color: c.success.withValues(alpha: 0.45),
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    LucideIcons.circleCheck,
+                                    color: c.success,
+                                    size: 20,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      isBn
+                                          ? 'QR দিয়ে ডিভাইস যুক্ত হয়েছে! সব পাসওয়ার্ড পেতে আপনার মাস্টার পাসওয়ার্ড দিন।'
+                                          : 'Device linked via QR! Enter your Master Password to unlock all items.',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodySmall
+                                          ?.copyWith(
+                                            color: c.success,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                          if (session.isDeviceCompromised) ...[
+                            WarningCard(
+                              title: l10n.rootWarningTitle,
+                              body: l10n.rootWarningBody,
+                              isDanger: true,
+                            ),
+                            const SizedBox(height: TalachabiSpace.lg),
+                          ],
+                          if (isDesktop && !wideDesktop) ...[
+                            SegmentedButton<bool>(
+                              key: const Key('desktop_unlock_mode_switch'),
+                              segments: [
+                                ButtonSegment<bool>(
+                                  value: true,
+                                  icon: const Icon(LucideIcons.qrCode, size: 16),
+                                  label: Text(isBn ? 'QR লগইন' : 'QR Login'),
+                                ),
+                                ButtonSegment<bool>(
+                                  value: false,
+                                  icon:
+                                      const Icon(LucideIcons.keyRound, size: 16),
+                                  label:
+                                      Text(isBn ? 'পাসওয়ার্ড' : 'Password'),
+                                ),
+                              ],
+                              selected: {_desktopQrMode},
+                              onSelectionChanged: (v) =>
+                                  setState(() => _desktopQrMode = v.first),
+                            ),
+                            const SizedBox(height: TalachabiSpace.md),
+                          ],
+                          if (isDesktop &&
+                              !wideDesktop &&
+                              _desktopQrMode &&
+                              !session.justLinkedViaQr) ...[
+                            const QrLoginPanel(qrSize: 205),
+                            const SizedBox(height: TalachabiSpace.sm),
+                          ] else ...[
+                            Center(
+                              child: TalachabiLockIcon(
+                                size: 84,
+                                isUnlocked: _animatingOpen,
+                              ),
+                            ),
+                            const SizedBox(height: TalachabiSpace.md),
+                            Text(
+                              l10n.unlockTitle,
+                              style: Theme.of(context).textTheme.displaySmall,
+                              textAlign: TextAlign.center,
+                            ),
+                            const SizedBox(height: TalachabiSpace.xxs),
+                            Text(
+                              ref.watch(syncStatusProvider).accountEmail ??
+                                  l10n.unlockLocalVaultLabel,
+                              key: const Key('unlock_account_subtitle'),
+                              style: Theme.of(context).textTheme.bodyMedium,
+                              textAlign: TextAlign.center,
+                            ),
+                            const SizedBox(height: TalachabiSpace.lg),
+                            TextField(
+                              key: const Key('unlock_password_field'),
+                              controller: _passwordController,
+                              obscureText: _obscure,
+                              enableSuggestions: false,
+                              autocorrect: false,
+                              style: TalachabiTypography.passwordMono(
+                                c,
+                                fontSize: 16,
+                              ),
+                              onSubmitted: (_) => _unlock(),
+                              decoration: InputDecoration(
+                                labelText: l10n.masterPasswordLabel,
+                                errorText: lockoutSec > 0
+                                    ? l10n.unlockRateLimited(lockoutSec)
+                                    : _errorMessage,
+                                suffixIcon: IconButton(
+                                  tooltip: l10n.showHidePasswordSemantics,
+                                  icon: Icon(
+                                    _obscure
+                                        ? LucideIcons.eye
+                                        : LucideIcons.eyeOff,
+                                  ),
+                                  onPressed: () =>
+                                      setState(() => _obscure = !_obscure),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: TalachabiSpace.md),
+                            FilledButton(
+                              key: const Key('unlock_submit_button'),
+                              onPressed: session.isBusy || lockoutSec > 0
+                                  ? null
+                                  : _unlock,
+                              child: session.isBusy
+                                  ? Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      children: [
+                                        SizedBox(
+                                          width: 18,
+                                          height: 18,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                            color: c.onPrimary,
+                                          ),
+                                        ),
+                                        const SizedBox(
+                                          width: TalachabiSpace.sm,
+                                        ),
+                                        Flexible(
+                                          child: Text(
+                                            l10n.unlockingStatus,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                      ],
+                                    )
+                                  : Text(l10n.unlockButton),
+                            ),
+                            if (session.biometricReady) ...[
+                              const SizedBox(height: TalachabiSpace.sm),
+                              OutlinedButton.icon(
+                                key: const Key('unlock_biometric_button'),
+                                onPressed: session.isBusy
+                                    ? null
+                                    : _unlockWithBiometrics,
+                                icon: const Icon(
+                                  LucideIcons.fingerprint,
+                                  size: 20,
+                                ),
+                                label: Text(l10n.unlockWithBiometrics),
+                              ),
+                            ] else if (ref
+                                .watch(settingsProvider)
+                                .biometricEnabled) ...[
+                              const SizedBox(height: TalachabiSpace.sm),
+                              Text(
+                                l10n.biometricMasterRequired,
+                                style: Theme.of(context).textTheme.bodySmall,
+                                textAlign: TextAlign.center,
+                              ),
+                            ],
+                            const SizedBox(height: TalachabiSpace.md),
+                            TextButton(
+                              onPressed: session.isBusy
+                                  ? null
+                                  : _showRecoveryUnlockDialog,
+                              child: Text(l10n.useRecoveryKey),
+                            ),
+                          ],
+                        ],
+                      );
+
+                      if (wideDesktop) {
+                        return ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 860),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              const Expanded(
+                                child: QrLoginPanel(qrSize: 205),
+                              ),
+                              const SizedBox(width: TalachabiSpace.xl),
+                              Expanded(child: passwordColumn),
                             ],
                           ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: TalachabiSpace.lg),
-                  ],
-                  if (session.isDeviceCompromised) ...[
-                    WarningCard(
-                      title: l10n.rootWarningTitle,
-                      body: l10n.rootWarningBody,
-                      isDanger: true,
-                    ),
-                    const SizedBox(height: TalachabiSpace.lg),
-                  ],
-                  Center(
-                    child: TalachabiLockIcon(
-                      size: 84,
-                      isUnlocked: _animatingOpen,
-                    ),
+                        );
+                      }
+
+                      return ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 420),
+                        child: passwordColumn,
+                      );
+                    },
                   ),
-                  const SizedBox(height: TalachabiSpace.md),
-                  Text(
-                    l10n.unlockTitle,
-                    style: Theme.of(context).textTheme.displaySmall,
-                    textAlign: TextAlign.center,
-                  ),
-                  const SizedBox(height: TalachabiSpace.xxs),
-                  Text(
-                    ref.watch(syncStatusProvider).accountEmail ??
-                        l10n.unlockLocalVaultLabel,
-                    key: const Key('unlock_account_subtitle'),
-                    style: Theme.of(context).textTheme.bodyMedium,
-                    textAlign: TextAlign.center,
-                  ),
-                  const SizedBox(height: TalachabiSpace.lg),
-                  TextField(
-                    key: const Key('unlock_password_field'),
-                    controller: _passwordController,
-                    obscureText: _obscure,
-                    enableSuggestions: false,
-                    autocorrect: false,
-                    style: TalachabiTypography.passwordMono(c, fontSize: 16),
-                    onSubmitted: (_) => _unlock(),
-                    decoration: InputDecoration(
-                      labelText: l10n.masterPasswordLabel,
-                      errorText: lockoutSec > 0
-                          ? l10n.unlockRateLimited(lockoutSec)
-                          : _errorMessage,
-                      suffixIcon: IconButton(
-                        tooltip: l10n.showHidePasswordSemantics,
-                        icon: Icon(
-                          _obscure ? LucideIcons.eye : LucideIcons.eyeOff,
-                        ),
-                        onPressed: () => setState(() => _obscure = !_obscure),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: TalachabiSpace.md),
-                  FilledButton(
-                    key: const Key('unlock_submit_button'),
-                    onPressed:
-                        session.isBusy || lockoutSec > 0 ? null : _unlock,
-                    child: session.isBusy
-                        ? Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: c.onPrimary,
-                                ),
-                              ),
-                              const SizedBox(width: TalachabiSpace.sm),
-                              Flexible(
-                                child: Text(
-                                  l10n.unlockingStatus,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            ],
-                          )
-                        : Text(l10n.unlockButton),
-                  ),
-                  if (session.biometricReady) ...[
-                    const SizedBox(height: TalachabiSpace.sm),
-                    OutlinedButton.icon(
-                      key: const Key('unlock_biometric_button'),
-                      onPressed: session.isBusy ? null : _unlockWithBiometrics,
-                      icon: const Icon(LucideIcons.fingerprint, size: 20),
-                      label: Text(l10n.unlockWithBiometrics),
-                    ),
-                  ] else if (ref.watch(settingsProvider).biometricEnabled) ...[
-                    const SizedBox(height: TalachabiSpace.sm),
-                    Text(
-                      l10n.biometricMasterRequired,
-                      style: Theme.of(context).textTheme.bodySmall,
-                      textAlign: TextAlign.center,
-                    ),
-                  ],
-                  const SizedBox(height: TalachabiSpace.md),
-                  TextButton(
-                    onPressed:
-                        session.isBusy ? null : _showRecoveryUnlockDialog,
-                    child: Text(l10n.useRecoveryKey),
-                  ),
-                ],
+                ),
               ),
-            ),
-          ),
-        ),
             ],
           ),
       ),
@@ -526,16 +662,24 @@ class _RecoveryUnlockDialogState extends ConsumerState<_RecoveryUnlockDialog> {
       _busy = true;
       _error = null;
     });
-    final ok = await ref
-        .read(vaultSessionProvider.notifier)
-        .unlockWithRecoveryKey(raw);
+    var ok = false;
+    try {
+      ok = await ref
+          .read(vaultSessionProvider.notifier)
+          .unlockWithRecoveryKey(raw);
+    } catch (_) {
+      ok = false;
+    }
     if (!mounted) return;
     if (ok) {
       Navigator.of(context).pop();
     } else {
+      final left = ref.read(vaultSessionProvider).remainingLockoutSeconds;
       setState(() {
         _busy = false;
-        _error = l10n.recoveryInvalidError;
+        _error = left > 0
+            ? l10n.unlockRateLimited(left)
+            : l10n.recoveryInvalidError;
       });
     }
   }

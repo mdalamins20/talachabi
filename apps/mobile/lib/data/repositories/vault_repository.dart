@@ -114,14 +114,15 @@ class VaultRepository {
       par: KdfParams.defaultPar,
     );
 
-    final vaultKey = _crypto.generateVaultKey();
     final kek = await _crypto.deriveKekAsync(
       masterPassword: masterPassword,
       params: kdfParams,
     );
+    SecureKey? vaultKey;
     final recoveryRaw = _crypto.generateRecoveryKeyBytes();
 
     try {
+      vaultKey = _crypto.generateVaultKey();
       final wrappedByPassword = _crypto.wrapVaultKeyWithPassword(
         vaultKey: vaultKey,
         kek: kek,
@@ -153,15 +154,15 @@ class VaultRepository {
       );
 
       await _storage.writeEnvelope(envelope);
+      final readyKey = vaultKey;
+      vaultKey = null;
       return CreatedVaultBundle(
-        vaultKey: vaultKey,
+        vaultKey: readyKey,
         formattedRecoveryKey: formattedRecovery,
         envelope: envelope,
       );
-    } catch (_) {
-      vaultKey.dispose();
-      rethrow;
     } finally {
+      vaultKey?.dispose();
       kek.dispose();
       zeroBytes(recoveryRaw);
     }

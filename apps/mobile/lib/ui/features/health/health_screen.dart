@@ -24,6 +24,28 @@ class HealthScreen extends ConsumerStatefulWidget {
 class _HealthScreenState extends ConsumerState<HealthScreen> {
   Map<String, int> _breachedCounts = const {};
   bool _scanning = false;
+  List<VaultItem>? _lastAnalyzedItems;
+  Map<String, int>? _lastBreachMap;
+  VaultHealthSummary? _cachedSummary;
+
+  VaultHealthSummary _getSummary(
+    List<VaultItem> items,
+    Map<String, int> activeBreaches,
+  ) {
+    if (_cachedSummary != null &&
+        identical(_lastAnalyzedItems, items) &&
+        identical(_lastBreachMap, activeBreaches)) {
+      return _cachedSummary!;
+    }
+    final computed = VaultHealthSummary.analyze(
+      items,
+      breachedCountsById: activeBreaches,
+    );
+    _lastAnalyzedItems = items;
+    _lastBreachMap = activeBreaches;
+    _cachedSummary = computed;
+    return computed;
+  }
 
   Future<void> _scanBreaches(List<VaultItem> items) async {
     if (_scanning) return;
@@ -53,10 +75,9 @@ class _HealthScreenState extends ConsumerState<HealthScreen> {
     final l10n = AppLocalizations.of(context);
     final items = ref.watch(vaultSessionProvider).credentialItems;
     final settings = ref.watch(settingsProvider);
-    final summary = VaultHealthSummary.analyze(
-      items,
-      breachedCountsById: settings.breachCheckEnabled ? _breachedCounts : const {},
-    );
+    final activeBreaches =
+        settings.breachCheckEnabled ? _breachedCounts : const <String, int>{};
+    final summary = _getSummary(items, activeBreaches);
 
     final scoreColor = summary.score >= 85
         ? c.success

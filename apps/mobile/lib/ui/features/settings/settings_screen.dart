@@ -920,6 +920,12 @@ class _ChangeMasterPasswordDialogState
         _busy = false;
         _error = l10n.unlockWrongPassword;
       });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = l10n.syncStateError;
+      });
     }
   }
 

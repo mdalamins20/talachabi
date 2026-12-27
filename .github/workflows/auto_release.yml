@@ -839,7 +839,7 @@ jobs:
           fi
           printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > /tmp/firebase-sa.json
           export GOOGLE_APPLICATION_CREDENTIALS=/tmp/firebase-sa.json
-          npx --yes firebase-tools deploy --only hosting,firestore:rules --project talachabi-vault-2026 --non-interactive
+          npx --yes firebase-tools deploy --only hosting --project talachabi-vault-2026 --non-interactive
 
       - name: Clean up ephemeral Firebase credentials
         if: always()

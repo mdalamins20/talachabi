@@ -194,28 +194,32 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
                   const SizedBox(height: TalachabiSpace.lg),
                   ..._buildTypeBody(context, c, l10n, item),
                   if (item.customFields.isNotEmpty) ...[
-                    for (final field in item.customFields) ...[
-                      if (field.hidden)
+                    for (var idx = 0; idx < item.customFields.length; idx++) ...[
+                      if (item.customFields[idx].hidden)
                         _buildSecretCard(
                           context,
                           c,
                           l10n,
-                          label: field.label.isEmpty
+                          label: item.customFields[idx].label.isEmpty
                               ? l10n.customFieldsLabel
-                              : field.label,
-                          secret: field.value,
+                              : item.customFields[idx].label,
+                          secret: item.customFields[idx].value,
+                          isPrimarySecret: false,
+                          keyPrefix: 'detail_custom_secret_$idx',
                         )
                       else
                         _FieldCard(
-                          label: field.label.isEmpty
+                          label: item.customFields[idx].label.isEmpty
                               ? l10n.customFieldsLabel
-                              : field.label,
-                          value: field.value,
+                              : item.customFields[idx].label,
+                          value: item.customFields[idx].value,
                           trailing: IconButton(
                             tooltip: l10n.copy,
                             icon: const Icon(LucideIcons.copy, size: 20),
-                            onPressed: () =>
-                                _copyField(field.value, sensitive: false),
+                            onPressed: () => _copyField(
+                              item.customFields[idx].value,
+                              sensitive: false,
+                            ),
                           ),
                         ),
                       const SizedBox(height: TalachabiSpace.sm),
@@ -511,6 +515,8 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
     required String label,
     required String secret,
     PasswordStrengthResult? strength,
+    bool isPrimarySecret = true,
+    String keyPrefix = 'detail',
   }) {
     return Card(
       child: Padding(
@@ -540,12 +546,16 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
                     _secretRevealed
                         ? secret
                         : '•' * secret.length.clamp(8, 20),
-                    key: const Key('detail_password_text'),
+                    key: isPrimarySecret
+                        ? const Key('detail_password_text')
+                        : Key('${keyPrefix}_text'),
                     style: TalachabiTypography.passwordMono(c),
                   ),
                 ),
                 IconButton(
-                  key: const Key('detail_reveal_button'),
+                  key: isPrimarySecret
+                      ? const Key('detail_reveal_button')
+                      : Key('${keyPrefix}_reveal'),
                   tooltip: _secretRevealed
                       ? l10n.hidePassword
                       : l10n.revealPassword,
@@ -556,7 +566,9 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
                   onPressed: _toggleReveal,
                 ),
                 IconButton(
-                  key: const Key('detail_copy_password_button'),
+                  key: isPrimarySecret
+                      ? const Key('detail_copy_password_button')
+                      : Key('${keyPrefix}_copy'),
                   tooltip: l10n.copyPassword,
                   icon: const Icon(LucideIcons.copy, size: 20),
                   onPressed: () => _copyField(secret, sensitive: true),

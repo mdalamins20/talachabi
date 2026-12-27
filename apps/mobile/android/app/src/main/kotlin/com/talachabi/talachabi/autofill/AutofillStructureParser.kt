@@ -317,7 +317,7 @@ object AutofillStructureParser {
     private fun extractTextValue(node: AssistStructure.ViewNode): String? {
         val afVal = node.autofillValue
         if (afVal != null && afVal.isText) {
-            return afVal.textValue?.toString()
+            return afVal.textValue.toString()
         }
         return node.text?.toString()
     }

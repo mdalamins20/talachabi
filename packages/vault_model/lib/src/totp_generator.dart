@@ -114,18 +114,22 @@ class TotpGenerator {
     final counter = unixSeconds ~/ config.periodSeconds;
     final remaining = config.periodSeconds - (unixSeconds % config.periodSeconds);
 
-    final code = _hotp(
-      key: secretBytes,
-      counter: counter,
-      digits: config.digits,
-      algorithm: config.algorithm,
-    );
+    try {
+      final code = _hotp(
+        key: secretBytes,
+        counter: counter,
+        digits: config.digits,
+        algorithm: config.algorithm,
+      );
 
-    return TotpCode(
-      code: code,
-      remainingSeconds: remaining,
-      periodSeconds: config.periodSeconds,
-    );
+      return TotpCode(
+        code: code,
+        remainingSeconds: remaining,
+        periodSeconds: config.periodSeconds,
+      );
+    } finally {
+      secretBytes.fillRange(0, secretBytes.length, 0);
+    }
   }
 
   /// Generates RFC 6238 code directly from raw key bytes (useful for RFC test vectors).

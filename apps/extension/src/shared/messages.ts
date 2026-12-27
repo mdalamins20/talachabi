@@ -13,6 +13,16 @@ export interface PendingSaveCandidate {
   capturedAt: number;
 }
 
+/**
+ * Redacted banner info safe to return to a top-level content script (NEVER includes password).
+ */
+export interface SafePendingSaveInfo {
+  origin: string;
+  hostname: string;
+  url: string;
+  username: string;
+}
+
 export interface PageAutofillSummaryItem {
   id: string;
   title: string;
@@ -68,22 +78,19 @@ export type RuntimeRequest =
     }
   | { type: 'DELETE_ITEM'; itemId: string }
   | { type: 'FILL_IN_ACTIVE_TAB'; itemId: string; tabId: number; tabUrl: string }
-  | { type: 'GET_PAGE_AUTOFILL'; pageUrl: string }
-  | { type: 'GET_PENDING_SAVE'; pageUrl: string }
-  | { type: 'UNLOCK_FOR_PAGE'; masterPassword: string; pageUrl: string }
-  | { type: 'GET_FILL_CREDENTIAL_FOR_PAGE'; itemId: string; pageUrl: string }
+  | { type: 'GET_PAGE_AUTOFILL'; pageUrl?: string }
+  | { type: 'GET_PENDING_SAVE'; pageUrl?: string }
+  | { type: 'CONFIRM_PENDING_SAVE'; title: string; username: string }
+  | { type: 'OPEN_EXTENSION_POPUP' }
+  | { type: 'GET_FILL_CREDENTIAL_FOR_PAGE'; itemId: string; pageUrl?: string }
   | { type: 'SIGN_IN_GOOGLE' }
   | { type: 'SYNC_NOW' }
   | { type: 'SIGN_OUT_GOOGLE' }
   | { type: 'SET_OAUTH_CLIENT_ID'; clientId: string }
   | { type: 'EXPORT_ENCRYPTED_VAULT' }
   | { type: 'IMPORT_ENCRYPTED_VAULT'; envelopeJson: string }
-  | {
-      type: 'COMPLETE_QR_LOGIN';
-      envelopeJson: string;
-      vkB64: string;
-      accountEmail?: string | null;
-    }
+  | { type: 'GET_QR_PAIRING_SESSION'; forceRefresh?: boolean }
+  | { type: 'POLL_QR_PAIRING_SESSION' }
   | { type: 'UPDATE_SETTINGS'; patch: Partial<ExtensionSettings> }
   | { type: 'DISMISS_PENDING_SAVE' }
   | {

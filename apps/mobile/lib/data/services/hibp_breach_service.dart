@@ -21,10 +21,14 @@ class HibpBreachService {
   final http.Client _http;
   final Duration timeout;
 
-  /// Computes uppercase SHA-1 hex digest of [password] locally.
+  /// Computes uppercase SHA-1 hex digest of [password] locally and zeroes raw UTF-8 bytes.
   static String sha1HexUpper(String password) {
-    final bytes = utf8.encode(password);
-    return sha1.convert(bytes).toString().toUpperCase();
+    final bytes = List<int>.from(utf8.encode(password));
+    try {
+      return sha1.convert(bytes).toString().toUpperCase();
+    } finally {
+      bytes.fillRange(0, bytes.length, 0);
+    }
   }
 
   /// Checks a single password using k-anonymity. Returns breach count (`0` if not found).

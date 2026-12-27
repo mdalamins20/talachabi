@@ -43,12 +43,12 @@ class CoreCrypto {
 
   /// Creates a [SecureKey] from raw 32 bytes and optionally zeroes [source].
   SecureKey secureKeyFromBytes(Uint8List source, {bool zeroSource = true}) {
-    if (source.length != keyLength) {
-      throw InvalidKeyFormatException(
-        'Expected $keyLength-byte key, got ${source.length}.',
-      );
-    }
     try {
+      if (source.length != keyLength) {
+        throw InvalidKeyFormatException(
+          'Expected $keyLength-byte key, got ${source.length}.',
+        );
+      }
       return _sodium.secureCopy(source);
     } finally {
       if (zeroSource) {

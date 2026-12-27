@@ -4,6 +4,7 @@
 #include <shellapi.h>
 
 #include <cstring>
+#include <cwchar>
 #include <optional>
 #include <string>
 
@@ -155,6 +156,36 @@ bool HasSuffixIgnoreCase(const std::wstring& str, const std::wstring& suffix) {
                     suffix.c_str()) == 0;
 }
 
+bool IsPathInsideTempUpdatesDir(const std::wstring& candidatePath) {
+  wchar_t tempDir[MAX_PATH] = {0};
+  DWORD tempLen = ::GetTempPathW(MAX_PATH, tempDir);
+  if (tempLen == 0 || tempLen >= MAX_PATH) return false;
+
+  std::wstring allowedPrefix(tempDir, tempLen);
+  if (!allowedPrefix.empty() && allowedPrefix.back() != L'\\' &&
+      allowedPrefix.back() != L'/') {
+    allowedPrefix.push_back(L'\\');
+  }
+  allowedPrefix += L"updates\\";
+
+  wchar_t canonicalAllowed[MAX_PATH] = {0};
+  wchar_t canonicalCandidate[MAX_PATH] = {0};
+  if (::GetFullPathNameW(allowedPrefix.c_str(), MAX_PATH, canonicalAllowed,
+                         nullptr) == 0) {
+    return false;
+  }
+  if (::GetFullPathNameW(candidatePath.c_str(), MAX_PATH, canonicalCandidate,
+                         nullptr) == 0) {
+    return false;
+  }
+
+  std::wstring normAllowed(canonicalAllowed);
+  std::wstring normCandidate(canonicalCandidate);
+  if (normCandidate.size() <= normAllowed.size()) return false;
+  return ::_wcsnicmp(normCandidate.c_str(), normAllowed.c_str(),
+                     normAllowed.size()) == 0;
+}
+
 }  // namespace
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
@@ -301,7 +332,8 @@ bool FlutterWindow::OnCreate() {
             }
           }
           std::wstring widePath = Utf8ToUtf16(filePath);
-          if (!widePath.empty() && HasSuffixIgnoreCase(widePath, L".exe")) {
+          if (!widePath.empty() && HasSuffixIgnoreCase(widePath, L".exe") &&
+              IsPathInsideTempUpdatesDir(widePath)) {
             HINSTANCE res = ::ShellExecuteW(
                 GetHandle(), L"open", widePath.c_str(),
                 L"/CLOSEAPPLICATIONS /RESTARTAPPLICATIONS", nullptr,

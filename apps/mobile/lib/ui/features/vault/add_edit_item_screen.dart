@@ -261,7 +261,13 @@ class _AddEditItemScreenState extends ConsumerState<AddEditItemScreen> {
       switch (_itemType) {
         case VaultItemType.login:
           final urlText = _urlController.text.trim();
-          final urls = urlText.isEmpty ? const <String>[] : [urlText];
+          final existingExtraUrls = (_existing?.login?.urls ?? const <String>[])
+              .skip(1)
+              .where((u) => u.trim().isNotEmpty && u.trim() != urlText);
+          final urls = <String>[
+            if (urlText.isNotEmpty) urlText,
+            ...existingExtraUrls,
+          ];
           final newPassword = _passwordController.text;
           final oldPassword = _existing?.login?.password ?? '';
           if (_existing != null &&

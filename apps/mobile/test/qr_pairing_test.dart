@@ -95,36 +95,85 @@ void main() {
       items: const [],
     );
 
-    // 3. Mobile approves pairing (uploads ONLY X25519 sealed ciphertext)
+    // 3. Mobile approves pairing (uploads ONLY X25519 sealed encrypted envelope + syncRoomId; never raw VK!)
+    final roomId = crypto.generatePairingSessionId();
     await service.approvePairing(
       request: parsed,
       envelope: envelope,
-      vaultKey: vk,
+      syncRoomId: roomId,
       accountEmail: 'user@example.com',
     );
     final storedDoc = relayStore[session.sessionId]!;
     final ct = (storedDoc['fields']['ct']['stringValue']) as String;
     expect(ct, isNot(contains('user@example.com')));
 
-    // 4. Target Device polls, receives & unseals vault, and burns relay doc immediately
+    // 4. Target Device polls, receives & unseals encrypted envelope + syncRoomId, and burns relay doc immediately
     final transfer = await service.pollOnce(session);
     expect(transfer, isNotNull);
     expect(deletedAfterRead, isTrue);
-    expect(transfer!.accountEmail, equals('user@example.com'));
-    expect(
-      transfer.vaultKey.extractBytes(),
-      equals(vk.extractBytes()),
-    );
+    expect(transfer!.deviceId, equals(session.sessionId));
+    expect(transfer.syncRoomId, equals(roomId));
+    expect(transfer.accountEmail, equals('user@example.com'));
+    expect(transfer.vaultKey, isNull);
+    expect(transfer.envelope.kdf.saltB64, equals(envelope.kdf.saltB64));
 
-    transfer.vaultKey.dispose();
     vk.dispose();
     kek.dispose();
     zeroBytes(Uint8List.fromList(recBytes));
     session.dispose();
   });
 
-  test('QrPairingRequest.tryParse rejects invalid or low-entropy URIs', () {
+  test('QrPairingRequest.tryParse rejects invalid URIs and extracts embedded URIs', () {
     expect(QrPairingRequest.tryParse('https://evil.example'), isNull);
     expect(QrPairingRequest.tryParse('talachabi://pair?v=1&s=short&pk=abc'), isNull);
+
+    final session = QrPairingService(crypto: crypto).createSession(
+      deviceLabel: 'Chrome Extension',
+    );
+    try {
+      final wrapped = 'Scan this: "${session.toQrUri()}" \n';
+      final parsed = QrPairingRequest.tryParse(wrapped);
+      expect(parsed, isNotNull);
+      expect(parsed!.sessionId, equals(session.sessionId));
+      expect(parsed.deviceLabel, equals('Chrome Extension'));
+    } finally {
+      session.dispose();
+    }
+  });
+
+  test('Remote device revocation publishes marker, checks true once, and burns after read', () async {
+    final revStore = <String, Map<String, dynamic>>{};
+    var deletedAfterRead = false;
+
+    final mockHttp = MockClient((req) async {
+      if (req.method == 'POST' && req.url.path.endsWith('/device_revocations')) {
+        final docId = req.url.queryParameters['documentId']!;
+        revStore[docId] = jsonDecode(req.body) as Map<String, dynamic>;
+        return http.Response(jsonEncode(revStore[docId]), 200);
+      }
+      if (req.method == 'GET' && req.url.path.contains('/device_revocations/')) {
+        final docId = req.url.pathSegments.last;
+        final doc = revStore[docId];
+        if (doc == null) return http.Response('{}', 404);
+        return http.Response(jsonEncode(doc), 200);
+      }
+      if (req.method == 'DELETE' && req.url.path.contains('/device_revocations/')) {
+        final docId = req.url.pathSegments.last;
+        revStore.remove(docId);
+        deletedAfterRead = true;
+        return http.Response('{}', 200);
+      }
+      return http.Response('unexpected', 400);
+    });
+
+    final service = QrPairingService(crypto: crypto, httpClient: mockHttp);
+    final deviceId = crypto.generatePairingSessionId();
+
+    expect(await service.checkOwnDeviceRevoked(deviceId), isFalse);
+    await service.revokeLinkedDevice(deviceId);
+    expect(await service.checkOwnDeviceRevoked(deviceId), isTrue);
+    expect(deletedAfterRead, isTrue);
+    expect(await service.checkOwnDeviceRevoked(deviceId), isFalse);
+    expect(QrPairingService.maxLinkedDevices, equals(4));
   });
 }

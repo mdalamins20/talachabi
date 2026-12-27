@@ -11,7 +11,6 @@ import {
   deriveKek,
   encodeRecoveryKey,
   encryptItemJson,
-  fromBase64,
   generatePassphrase,
   generatePassword,
   getSodium,
@@ -27,6 +26,7 @@ import {
 } from '../crypto/coreCrypto';
 import { DriveSyncError, GoogleDriveAppDataClient } from '../sync/driveClient';
 import { syncVaultWithDrive } from '../sync/syncEngine';
+import { checkDeviceRevoked, syncLinkedVaultRoom } from '../sync/qrPairing';
 import { QrLoginBox } from '../shared/QrLoginBox';
 import { evaluatePasswordStrength } from '../vault/strength';
 import type {
@@ -63,6 +63,8 @@ const STORAGE_LANG_KEY = 'talachabi_web_lang';
 const STORAGE_EMAIL_KEY = 'talachabi_web_account_email';
 const STORAGE_AUTOLOCK_KEY = 'talachabi_web_autolock_min';
 const STORAGE_BUILD_KEY = 'talachabi_web_seen_build';
+const STORAGE_LINKED_DEVICE_ID_KEY = 'talachabi_web_linked_device_id';
+const STORAGE_SYNC_ROOM_ID_KEY = 'talachabi_web_sync_room_id';
 
 const WEB_OAUTH_CLIENT_ID = (
   import.meta.env.VITE_GOOGLE_OAUTH_CLIENT_ID ?? ''
@@ -153,6 +155,7 @@ export function WebVaultApp() {
   const [recoveryInput, setRecoveryInput] = useState('');
   const [showRecoveryUnlock, setShowRecoveryUnlock] = useState(false);
   const [showCreateForm, setShowCreateForm] = useState(false);
+  const [showQrOnLocked, setShowQrOnLocked] = useState(false);
   const [oneTimeRecovery, setOneTimeRecovery] = useState<string | null>(null);
   const [recoverySaved, setRecoverySaved] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -196,9 +199,16 @@ export function WebVaultApp() {
   });
   const [generated, setGenerated] = useState('');
 
+  const toastTimerRef = useRef<number | null>(null);
   const showToast = useCallback((msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast(null), 2600);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, 2600);
   }, []);
 
   useEffect(() => {
@@ -420,6 +430,8 @@ export function WebVaultApp() {
         const remote = await client.downloadVault();
         if (remote) {
           writeStoredEnvelope(remote.envelope);
+          localStorage.removeItem(STORAGE_LINKED_DEVICE_ID_KEY);
+          localStorage.removeItem(STORAGE_SYNC_ROOM_ID_KEY);
           setEnvelope(remote.envelope);
           setSyncState('synced');
           showToast(
@@ -464,10 +476,11 @@ export function WebVaultApp() {
         iter: DEFAULT_KDF_ITER,
         par: DEFAULT_KDF_PAR,
       };
-      const vk = sodium.randombytes_buf(KEY_BYTES);
-      const recoveryRaw = sodium.randombytes_buf(KEY_BYTES);
       const kek = deriveKek(sodium, masterPw, kdf);
+      let vk: Uint8Array | null = null;
+      const recoveryRaw = sodium.randombytes_buf(KEY_BYTES);
       try {
+        vk = sodium.randombytes_buf(KEY_BYTES);
         const nextEnv: VaultEnvelope = {
           v: VAULT_VERSION,
           kdf,
@@ -476,8 +489,11 @@ export function WebVaultApp() {
           items: [],
         };
         writeStoredEnvelope(nextEnv);
+        localStorage.removeItem(STORAGE_LINKED_DEVICE_ID_KEY);
+        localStorage.removeItem(STORAGE_SYNC_ROOM_ID_KEY);
         zeroBytes(vkRef.current);
         vkRef.current = vk;
+        vk = null;
         setEnvelope(nextEnv);
         setItems([]);
         setUnlocked(true);
@@ -485,6 +501,7 @@ export function WebVaultApp() {
         setMasterPw('');
         setConfirmPw('');
       } finally {
+        zeroBytes(vk);
         zeroBytes(kek);
         zeroBytes(recoveryRaw);
       }
@@ -498,25 +515,49 @@ export function WebVaultApp() {
     setAuthError(null);
     setBusy(true);
     try {
+      const devId = localStorage.getItem(STORAGE_LINKED_DEVICE_ID_KEY);
+      if (devId && (await checkDeviceRevoked(devId))) {
+        zeroBytes(vkRef.current);
+        vkRef.current = null;
+        localStorage.removeItem(STORAGE_ENVELOPE_KEY);
+        localStorage.removeItem(STORAGE_EMAIL_KEY);
+        localStorage.removeItem(STORAGE_LINKED_DEVICE_ID_KEY);
+        localStorage.removeItem(STORAGE_SYNC_ROOM_ID_KEY);
+        setEnvelope(null);
+        setAccountEmail(null);
+        setItems([]);
+        setUnlocked(false);
+        setMasterPw('');
+        showToast(
+          isBn
+            ? 'মোবাইল থেকে এই ডিভাইস লগআউট করা হয়েছে।'
+            : 'This device was logged out remotely from your phone.',
+        );
+        return;
+      }
       const sodium = await getSodium();
       const kek = deriveKek(sodium, masterPw, envelope.kdf);
+      let vk: Uint8Array | null = null;
       try {
-        const vk = unwrapVaultKeyWithPassword(
+        vk = unwrapVaultKeyWithPassword(
           sodium,
           envelope.wrappedByPassword,
           kek,
           envelope.v,
         );
+        const decrypted = await decryptActiveItems(sodium, envelope, vk);
         zeroBytes(vkRef.current);
         vkRef.current = vk;
-        const decrypted = await decryptActiveItems(sodium, envelope, vk);
+        vk = null;
         setItems(decrypted);
         setUnlocked(true);
         setMasterPw('');
         if (tokenRef.current) {
           void runSync(false, envelope);
         }
+        void runLinkedSync(envelope);
       } catch {
+        zeroBytes(vk);
         setAuthError(
           isBn ? 'ভুল মাস্টার পাসওয়ার্ড।' : 'Incorrect master password.',
         );
@@ -533,21 +574,52 @@ export function WebVaultApp() {
     setAuthError(null);
     setBusy(true);
     try {
+      const devId = localStorage.getItem(STORAGE_LINKED_DEVICE_ID_KEY);
+      if (devId && (await checkDeviceRevoked(devId))) {
+        zeroBytes(vkRef.current);
+        vkRef.current = null;
+        localStorage.removeItem(STORAGE_ENVELOPE_KEY);
+        localStorage.removeItem(STORAGE_EMAIL_KEY);
+        localStorage.removeItem(STORAGE_LINKED_DEVICE_ID_KEY);
+        localStorage.removeItem(STORAGE_SYNC_ROOM_ID_KEY);
+        setEnvelope(null);
+        setAccountEmail(null);
+        setItems([]);
+        setUnlocked(false);
+        setRecoveryInput('');
+        setShowRecoveryUnlock(false);
+        showToast(
+          isBn
+            ? 'মোবাইল থেকে এই ডিভাইস লগআউট করা হয়েছে।'
+            : 'This device was logged out remotely from your phone.',
+        );
+        return;
+      }
       const sodium = await getSodium();
       const rk = decodeRecoveryKey(recoveryInput.trim());
+      let vk: Uint8Array | null = null;
       try {
-        const vk = unwrapVaultKeyWithRecoveryKey(
+        vk = unwrapVaultKeyWithRecoveryKey(
           sodium,
           envelope.wrappedByRecovery,
           rk,
           envelope.v,
         );
+        const decrypted = await decryptActiveItems(sodium, envelope, vk);
         zeroBytes(vkRef.current);
         vkRef.current = vk;
-        setItems(await decryptActiveItems(sodium, envelope, vk));
+        vk = null;
+        setItems(decrypted);
         setUnlocked(true);
         setRecoveryInput('');
         setShowRecoveryUnlock(false);
+        if (tokenRef.current) {
+          void runSync(false, envelope);
+        }
+        void runLinkedSync(envelope);
+      } catch {
+        zeroBytes(vk);
+        throw new Error('invalid_recovery');
       } finally {
         zeroBytes(rk);
       }
@@ -621,6 +693,7 @@ export function WebVaultApp() {
     setFormNotes('');
     showToast(isBn ? 'ভল্টে সেভ হয়েছে!' : 'Saved to vault!');
     if (tokenRef.current) void runSync(false, nextEnv);
+    void runLinkedSync(nextEnv);
   };
 
   const handleDeleteItem = async (itemId: string) => {
@@ -653,6 +726,7 @@ export function WebVaultApp() {
     setEnvelope(nextEnv);
     setItems(await decryptActiveItems(sodium, nextEnv, vk));
     if (tokenRef.current) void runSync(false, nextEnv);
+    void runLinkedSync(nextEnv);
   };
 
   const visibleItems = useMemo(() => {
@@ -695,6 +769,68 @@ export function WebVaultApp() {
           );
     return { total: logins.length, weak, reused, score };
   }, [items]);
+
+  const runLinkedSync = useCallback(
+    async (envOverride?: VaultEnvelope) => {
+      const roomId = localStorage.getItem(STORAGE_SYNC_ROOM_ID_KEY);
+      const vk = vkRef.current;
+      const currentEnv = envOverride ?? readStoredEnvelope();
+      if (!roomId || !vk || !currentEnv) return;
+      try {
+        const sodium = await getSodium();
+        const outcome = await syncLinkedVaultRoom({
+          sodium,
+          roomId,
+          localEnvelope: currentEnv,
+          vaultKey: vk,
+        });
+        if (outcome.localChanged) {
+          writeStoredEnvelope(outcome.mergedEnvelope);
+          setEnvelope(outcome.mergedEnvelope);
+          setItems(await decryptActiveItems(sodium, outcome.mergedEnvelope, vk));
+        }
+        setSyncState('synced');
+      } catch {
+        // Offline or transient error — keep local vault intact.
+      }
+    },
+    [],
+  );
+
+  // Remote logout + WhatsApp-style auto-sync watcher for QR-linked Web Vault.
+  useEffect(() => {
+    const tick = async () => {
+      const devId = localStorage.getItem(STORAGE_LINKED_DEVICE_ID_KEY);
+      if (devId) {
+        const revoked = await checkDeviceRevoked(devId);
+        if (revoked) {
+          zeroBytes(vkRef.current);
+          vkRef.current = null;
+          localStorage.removeItem(STORAGE_ENVELOPE_KEY);
+          localStorage.removeItem(STORAGE_EMAIL_KEY);
+          localStorage.removeItem(STORAGE_LINKED_DEVICE_ID_KEY);
+          localStorage.removeItem(STORAGE_SYNC_ROOM_ID_KEY);
+          setEnvelope(null);
+          setAccountEmail(null);
+          setItems([]);
+          setUnlocked(false);
+          setShowQrOnLocked(false);
+          showToast(
+            isBn
+              ? 'মোবাইল থেকে এই ডিভাইস লগআউট করা হয়েছে।'
+              : 'This device was logged out remotely from your phone.',
+          );
+          return;
+        }
+      }
+      if (vkRef.current) {
+        await runLinkedSync();
+      }
+    };
+    void tick();
+    const id = window.setInterval(() => void tick(), 30_000);
+    return () => window.clearInterval(id);
+  }, [isBn, runLinkedSync, showToast]);
 
   // 1) One-Time Recovery Key Display
   if (oneTimeRecovery) {
@@ -790,46 +926,88 @@ export function WebVaultApp() {
                 : 'Zero-knowledge Argon2id + XChaCha20-Poly1305 directly in your browser.'}
           </p>
 
-          {!envelope && !showCreateForm ? (
+          {envelope && (
+            <div style={{ display: 'flex', gap: 6, marginBottom: 4 }}>
+              <button
+                type="button"
+                className={`wv-btn wv-btn-sm ${showQrOnLocked ? 'wv-btn-primary' : 'wv-btn-outline'}`}
+                style={{ flex: 1 }}
+                onClick={() => {
+                  setShowRecoveryUnlock(false);
+                  setShowQrOnLocked(true);
+                }}
+              >
+                📱 {isBn ? 'QR লগইন' : 'QR Login'}
+              </button>
+              <button
+                type="button"
+                className={`wv-btn wv-btn-sm ${!showQrOnLocked ? 'wv-btn-primary' : 'wv-btn-outline'}`}
+                style={{ flex: 1 }}
+                onClick={() => setShowQrOnLocked(false)}
+              >
+                🔑 {isBn ? 'পাসওয়ার্ড' : 'Password'}
+              </button>
+            </div>
+          )}
+
+          {(!envelope && !showCreateForm) || (envelope && showQrOnLocked) ? (
             <>
               <QrLoginBox
                 deviceLabel="Talachabi Web"
                 locale={locale}
                 qrSize={204}
-                onPaired={async ({ envelope: pairedEnv, vkB64, accountEmail: pairedEmail }) => {
-                  const sodium = await getSodium();
-                  const vk = fromBase64(sodium, vkB64);
+                onPaired={async ({ deviceId, envelope: pairedEnv, syncRoomId, accountEmail: pairedEmail }) => {
                   writeStoredEnvelope(pairedEnv);
-                  setEnvelope(pairedEnv);
+                  localStorage.setItem(STORAGE_LINKED_DEVICE_ID_KEY, deviceId);
+                  if (syncRoomId) {
+                    localStorage.setItem(STORAGE_SYNC_ROOM_ID_KEY, syncRoomId);
+                  } else {
+                    localStorage.removeItem(STORAGE_SYNC_ROOM_ID_KEY);
+                  }
                   zeroBytes(vkRef.current);
-                  vkRef.current = vk;
+                  vkRef.current = null;
+                  setEnvelope(pairedEnv);
+                  setItems([]);
                   if (pairedEmail) {
                     localStorage.setItem(STORAGE_EMAIL_KEY, pairedEmail);
                     setAccountEmail(pairedEmail);
                   }
-                  setItems(await decryptActiveItems(sodium, pairedEnv, vk));
-                  setUnlocked(true);
+                  setShowQrOnLocked(false);
+                  setUnlocked(false);
                   showToast(
                     isBn
-                      ? '✓ QR কোড দিয়ে সফলভাবে লগইন হয়েছে!'
-                      : '✓ Logged in securely via QR!',
+                      ? '✓ QR দিয়ে যুক্ত হয়েছে! সব ডেটা পেতে আপনার মাস্টার পাসওয়ার্ড দিন।'
+                      : '✓ Linked via QR! Enter your Master Password to unlock.',
                   );
                 }}
               />
-              <button
-                className="wv-btn wv-btn-outline"
-                onClick={() => void handleGoogleSignIn()}
-              >
-                {isBn
-                  ? '☁ Google Drive দিয়ে লগইন / রিস্টোর (ঐচ্ছিক)'
-                  : '☁ Sign in with Google Drive (Optional)'}
-              </button>
-              <button
-                className="wv-btn wv-btn-outline"
-                onClick={() => setShowCreateForm(true)}
-              >
-                {isBn ? 'নতুন লোকাল ভল্ট তৈরি করুন' : 'Create New Local Vault'}
-              </button>
+              {envelope ? (
+                <button
+                  className="wv-btn wv-btn-outline"
+                  onClick={() => setShowQrOnLocked(false)}
+                >
+                  {isBn
+                    ? '← মাস্টার পাসওয়ার্ড দিয়ে আনলক করুন'
+                    : '← Back to Master Password'}
+                </button>
+              ) : (
+                <>
+                  <button
+                    className="wv-btn wv-btn-outline"
+                    onClick={() => void handleGoogleSignIn()}
+                  >
+                    {isBn
+                      ? '☁ Google Drive দিয়ে লগইন / রিস্টোর (ঐচ্ছিক)'
+                      : '☁ Sign in with Google Drive (Optional)'}
+                  </button>
+                  <button
+                    className="wv-btn wv-btn-outline"
+                    onClick={() => setShowCreateForm(true)}
+                  >
+                    {isBn ? 'নতুন লোকাল ভল্ট তৈরি করুন' : 'Create New Local Vault'}
+                  </button>
+                </>
+              )}
             </>
           ) : !showRecoveryUnlock ? (
             <>
@@ -903,19 +1081,30 @@ export function WebVaultApp() {
             </>
           )}
 
-          {envelope && (
-            <button
-              className="wv-btn wv-btn-outline"
-              onClick={() => setShowRecoveryUnlock(!showRecoveryUnlock)}
-            >
-              {showRecoveryUnlock
-                ? isBn
-                  ? 'মাস্টার পাসওয়ার্ড ব্যবহার করুন'
-                  : 'Use Master Password'
-                : isBn
-                  ? 'রিকভারি কী দিয়ে আনলক করুন'
-                  : 'Unlock with Recovery Key'}
-            </button>
+          {envelope && !showQrOnLocked && (
+            <>
+              <button
+                className="wv-btn wv-btn-outline"
+                onClick={() => setShowRecoveryUnlock(!showRecoveryUnlock)}
+              >
+                {showRecoveryUnlock
+                  ? isBn
+                    ? 'মাস্টার পাসওয়ার্ড ব্যবহার করুন'
+                    : 'Use Master Password'
+                  : isBn
+                    ? 'রিকভারি কী দিয়ে আনলক করুন'
+                    : 'Unlock with Recovery Key'}
+              </button>
+              <button
+                className="wv-btn wv-btn-outline"
+                onClick={() => {
+                  setShowRecoveryUnlock(false);
+                  setShowQrOnLocked(true);
+                }}
+              >
+                {isBn ? '📱 QR কোড দিয়ে লগইন করুন' : '📱 Log in with QR Code'}
+              </button>
+            </>
           )}
 
           {!envelope && showCreateForm && (
@@ -1395,10 +1584,15 @@ export function WebVaultApp() {
                       const blob = new Blob([JSON.stringify(envelope, null, 2)], {
                         type: 'application/json',
                       });
+                      const objectUrl = URL.createObjectURL(blob);
                       const a = document.createElement('a');
-                      a.href = URL.createObjectURL(blob);
+                      a.href = objectUrl;
                       a.download = 'talachabi-vault-encrypted.json';
                       a.click();
+                      window.setTimeout(
+                        () => URL.revokeObjectURL(objectUrl),
+                        1000,
+                      );
                     }}
                   >
                     {isBn ? 'JSON ডাউনলোড' : 'Export JSON'}

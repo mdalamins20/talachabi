@@ -60,7 +60,10 @@ final recoveryPdfServiceProvider = Provider<RecoveryPdfService>(
 );
 
 final qrPairingServiceProvider = Provider<QrPairingService>(
-  (ref) => QrPairingService(crypto: ref.watch(coreCryptoProvider)),
+  (ref) => QrPairingService(
+    crypto: ref.watch(coreCryptoProvider),
+    storage: ref.watch(localVaultStorageProvider),
+  ),
 );
 
 final hibpBreachServiceProvider = Provider<HibpBreachService>(
@@ -201,6 +204,7 @@ class VaultSessionState {
     this.biometricReady = false,
     this.biometricAvailableOnDevice = false,
     this.unlockedViaRecoveryKey = false,
+    this.justLinkedViaQr = false,
   });
 
   final VaultSessionPhase phase;
@@ -216,6 +220,7 @@ class VaultSessionState {
   final bool biometricReady;
   final bool biometricAvailableOnDevice;
   final bool unlockedViaRecoveryKey;
+  final bool justLinkedViaQr;
 
   List<VaultItem> get credentialItems => items
       .where((i) => !i.deleted && i.type != VaultItemType.folder)
@@ -242,6 +247,7 @@ class VaultSessionState {
     bool? biometricReady,
     bool? biometricAvailableOnDevice,
     bool? unlockedViaRecoveryKey,
+    bool? justLinkedViaQr,
   }) {
     return VaultSessionState(
       phase: phase ?? this.phase,
@@ -260,6 +266,7 @@ class VaultSessionState {
           biometricAvailableOnDevice ?? this.biometricAvailableOnDevice,
       unlockedViaRecoveryKey:
           unlockedViaRecoveryKey ?? this.unlockedViaRecoveryKey,
+      justLinkedViaQr: justLinkedViaQr ?? this.justLinkedViaQr,
     );
   }
 }
@@ -272,11 +279,35 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
   SecureKey? _vaultKey;
   VaultEnvelope? _envelope;
   Timer? _idleTimer;
+  Timer? _revocationTimer;
+  Timer? _linkedSyncDebounceTimer;
+  bool _linkedSyncInFlight = false;
+  bool _linkedSyncPendingAfter = false;
+  bool _linkedSyncPreferLocalHeader = false;
+  bool _qrApproveInFlight = false;
   DateTime? _backgroundedAt;
   DateTime? _lastActivityResetAt;
   DateTime? _lastAuthenticatedAt;
   int _sessionEpoch = 0;
+  int _autoLockSuspendCount = 0;
   bool _disposed = false;
+
+  /// Temporarily suspends background auto-lock while an in-app native activity
+  /// (e.g. ZXing QR Camera Scanner or Google Sign-In dialog) covers MainActivity.
+  void suspendAutoLock() {
+    _autoLockSuspendCount++;
+  }
+
+  /// Restores background auto-lock after the temporary native activity closes.
+  void resumeAutoLock() {
+    if (_autoLockSuspendCount > 0) {
+      _autoLockSuspendCount--;
+    }
+    _backgroundedAt = null;
+    if (state.phase == VaultSessionPhase.unlocked) {
+      _resetIdleTimer();
+    }
+  }
 
   /// True for 45 seconds immediately after unlocking via Master Password or Biometrics,
   /// allowing Android Autofill to avoid asking for a redundant second prompt.
@@ -309,6 +340,8 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     ref.onDispose(() {
       _disposed = true;
       _idleTimer?.cancel();
+      _revocationTimer?.cancel();
+      _linkedSyncDebounceTimer?.cancel();
       _disposeKeyMaterial();
     });
     return const VaultSessionState();
@@ -326,6 +359,26 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     final bio = ref.read(biometricKeyServiceProvider);
 
     final hasVault = await repo.hasVault();
+    final ownLinkedId =
+        hasVault ? await ref.read(localVaultStorageProvider).readOwnLinkedDeviceId() : null;
+    if (hasVault && ownLinkedId != null) {
+      final revoked = await ref
+          .read(qrPairingServiceProvider)
+          .checkOwnDeviceRevoked(ownLinkedId);
+      if (revoked) {
+        await _wipeLocalForRemoteLogout();
+        await minDelay;
+        state = state.copyWith(
+          phase: VaultSessionPhase.noVault,
+          isDeviceCompromised: await platform.isDeviceCompromised(),
+          biometricAvailableOnDevice: await bio.isBiometricAvailable(),
+          biometricReady: false,
+          failedAttempts: 0,
+        );
+        return;
+      }
+    }
+
     final compromised = await platform.isDeviceCompromised();
     final bioAvailable = await bio.isBiometricAvailable();
     final bioReady = hasVault &&
@@ -352,6 +405,12 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     _sessionEpoch++;
     _disposeKeyMaterial();
     _envelope = remoteEnvelope;
+    await ref.read(qrPairingServiceProvider).saveOwnLinkedDeviceId(null);
+    await ref.read(qrPairingServiceProvider).saveSyncRoomId(null);
+    await ref.read(localVaultStorageProvider).clearSealedPendingLogins();
+    await ref.read(localVaultStorageProvider).deleteSealPublicKey();
+    await ref.read(biometricKeyServiceProvider).clearBiometricKey();
+    _revocationTimer?.cancel();
     await ref.read(vaultRepositoryProvider).saveRestoredEnvelope(remoteEnvelope);
     await ref.read(settingsProvider.notifier).completeOnboarding();
     state = state.copyWith(
@@ -403,6 +462,10 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       _disposeKeyMaterial();
       _vaultKey = created.vaultKey;
       _envelope = created.envelope;
+      await ref.read(qrPairingServiceProvider).saveOwnLinkedDeviceId(null);
+      await ref.read(qrPairingServiceProvider).saveSyncRoomId(null);
+      await ref.read(localVaultStorageProvider).clearSealedPendingLogins();
+      _revocationTimer?.cancel();
       await _persistSealPublicKey(created.vaultKey);
 
       await ref.read(settingsProvider.notifier).completeOnboarding();
@@ -449,6 +512,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     final bio = ref.read(biometricKeyServiceProvider);
 
     try {
+      if (await checkRemoteRevocationNow()) return false;
       final unlocked = await repo.unlockWithPassword(
         masterPassword: masterPassword,
       );
@@ -471,10 +535,13 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
         isBusy: false,
         failedAttempts: 0,
         lockoutUntil: null,
+        justLinkedViaQr: false,
       );
       _resetIdleTimer();
+      _startRevocationWatchIfLinked();
       await _flushSealedPendingLogins();
       unawaited(ref.read(syncStatusProvider.notifier).syncNow());
+      unawaited(syncLinkedVaultNow());
       return true;
     } on AuthenticationFailedException {
       final attempts = await bio.recordFailedAttempt();
@@ -502,6 +569,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
 
     final repo = ref.read(vaultRepositoryProvider);
     try {
+      if (await checkRemoteRevocationNow()) return false;
       final unlocked = await repo.unlockWithRecoveryKey(
         formattedRecoveryKey: formattedRecoveryKey,
       );
@@ -511,6 +579,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       _envelope = unlocked.envelope;
       _lastAuthenticatedAt = DateTime.now();
       await _persistSealPublicKey(unlocked.vaultKey);
+      await ref.read(biometricKeyServiceProvider).resetFailedAttempts();
 
       state = state.copyWith(
         phase: VaultSessionPhase.unlocked,
@@ -519,10 +588,13 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
         failedAttempts: 0,
         lockoutUntil: null,
         unlockedViaRecoveryKey: true,
+        justLinkedViaQr: false,
       );
       _resetIdleTimer();
+      _startRevocationWatchIfLinked();
       await _flushSealedPendingLogins();
       unawaited(ref.read(syncStatusProvider.notifier).syncNow());
+      unawaited(syncLinkedVaultNow());
       return true;
     } on CryptoException {
       final attempts =
@@ -536,6 +608,9 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
             : null,
       );
       return false;
+    } catch (_) {
+      state = state.copyWith(isBusy: false);
+      rethrow;
     }
   }
 
@@ -548,6 +623,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     final repo = ref.read(vaultRepositoryProvider);
 
     try {
+      if (await checkRemoteRevocationNow()) return false;
       final vk = await bio.authenticateAndRetrieveVaultKey(
         localizedReason: localizedReason,
       );
@@ -569,13 +645,17 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
         phase: VaultSessionPhase.unlocked,
         items: unlocked.items,
         isBusy: false,
+        justLinkedViaQr: false,
       );
       _resetIdleTimer();
+      _startRevocationWatchIfLinked();
       await _flushSealedPendingLogins();
       unawaited(ref.read(syncStatusProvider.notifier).syncNow());
+      unawaited(syncLinkedVaultNow());
       return true;
     } catch (_) {
-      state = state.copyWith(isBusy: false);
+      await bio.clearBiometricKey();
+      state = state.copyWith(isBusy: false, biometricReady: false);
       return false;
     }
   }
@@ -583,6 +663,8 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
   /// Immediately zeroes the Vault Key and wipes decrypted items from RAM.
   void lock() {
     _idleTimer?.cancel();
+    _revocationTimer?.cancel();
+    _linkedSyncDebounceTimer?.cancel();
     _lastActivityResetAt = null;
     _lastAuthenticatedAt = null;
     _sessionEpoch++;
@@ -623,6 +705,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
   /// Called by `AppLifecycleListener` when the app leaves foreground / screen turns off.
   void onAppBackgrounded() {
     if (state.phase != VaultSessionPhase.unlocked) return;
+    if (_autoLockSuspendCount > 0) return;
     final timeout = ref.read(settingsProvider).autoLock;
     if (timeout.isNever && ref.read(isDesktopPlatformProvider)) {
       return;
@@ -634,8 +717,13 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     }
   }
 
-  /// Called when the app returns to foreground. Locks if elapsed >= configured timeout.
+  /// Called when the app returns to foreground. Locks if elapsed >= configured timeout,
+  /// and enforces remote revocation even when currently on UnlockScreen (locked).
   void onAppResumed() {
+    if (state.phase == VaultSessionPhase.locked) {
+      unawaited(checkRemoteRevocationNow());
+      return;
+    }
     if (state.phase != VaultSessionPhase.unlocked) return;
     final bg = _backgroundedAt;
     _backgroundedAt = null;
@@ -647,6 +735,8 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       }
     }
     _resetIdleTimer();
+    unawaited(checkRemoteRevocationNow());
+    unawaited(syncLinkedVaultNow());
   }
 
   /// Resets the in-app idle timer on user pointer/keyboard activity (throttled to
@@ -705,6 +795,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     state = state.copyWith(items: updatedList);
     _resetIdleTimer();
     ref.read(syncStatusProvider.notifier).scheduleDebouncedSync();
+    _scheduleLinkedSyncDebounced();
     return result.savedItem;
   }
 
@@ -742,6 +833,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     state = state.copyWith(items: nextList);
     _resetIdleTimer();
     ref.read(syncStatusProvider.notifier).scheduleDebouncedSync();
+    _scheduleLinkedSyncDebounced();
   }
 
   /// Imports a batch of parsed [VaultItem]s (Bitwarden/Chrome/LastPass/1Password)
@@ -773,6 +865,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     state = state.copyWith(items: updatedList);
     _resetIdleTimer();
     ref.read(syncStatusProvider.notifier).scheduleDebouncedSync();
+    _scheduleLinkedSyncDebounced();
     return result.savedItems.length;
   }
 
@@ -811,6 +904,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     ref
         .read(syncStatusProvider.notifier)
         .scheduleDebouncedSync(preferLocalHeader: true);
+    _scheduleLinkedSyncDebounced(preferLocalHeader: true);
   }
 
   /// Generates and stores a new Recovery Key wrap, returning the formatted key once.
@@ -829,6 +923,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     ref
         .read(syncStatusProvider.notifier)
         .scheduleDebouncedSync(preferLocalHeader: true);
+    _scheduleLinkedSyncDebounced(preferLocalHeader: true);
     return result.formattedRecoveryKey;
   }
 
@@ -894,52 +989,267 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     return true;
   }
 
-  /// Target Device: Persists a QR-paired encrypted vault locally and unlocks immediately
-  /// in RAM with the transferred Vault Key (no Gmail login required!).
+  /// Target Device: Persists the QR-transferred encrypted vault locally, records
+  /// this device's linked ID for remote logout, and transitions cleanly to the
+  /// Master Password Unlock screen so the user unwraps the Vault Key locally.
   Future<void> completeQrLogin(PairedVaultTransfer transfer) async {
     final storage = ref.read(localVaultStorageProvider);
-    final repo = ref.read(vaultRepositoryProvider);
+    final qrService = ref.read(qrPairingServiceProvider);
 
-    await storage.writeEnvelope(transfer.envelope);
-    final unlocked = await repo.unlockWithVaultKey(vaultKey: transfer.vaultKey);
-
+    transfer.vaultKey?.dispose();
+    _idleTimer?.cancel();
+    _revocationTimer?.cancel();
     _sessionEpoch++;
     _disposeKeyMaterial();
-    _vaultKey = unlocked.vaultKey;
-    _envelope = unlocked.envelope;
-    _lastAuthenticatedAt = DateTime.now();
-    await _persistSealPublicKey(unlocked.vaultKey);
+    _envelope = transfer.envelope;
+
+    await storage.writeEnvelope(transfer.envelope);
+    await storage.clearSealedPendingLogins();
+    await storage.deleteSealPublicKey();
+    await ref.read(biometricKeyServiceProvider).clearBiometricKey();
+    await qrService.saveOwnLinkedDeviceId(transfer.deviceId);
+    await qrService.saveSyncRoomId(transfer.syncRoomId);
     await ref.read(settingsProvider.notifier).completeOnboarding();
 
     state = state.copyWith(
-      phase: VaultSessionPhase.unlocked,
-      items: unlocked.items,
+      phase: VaultSessionPhase.locked,
+      items: const [],
+      pendingRecoveryKey: null,
       isBusy: false,
       failedAttempts: 0,
       lockoutUntil: null,
+      biometricReady: false,
+      justLinkedViaQr: true,
     );
-    _resetIdleTimer();
   }
 
-  /// Mobile Approver: Seals the active encrypted vault + active VK to the target
-  /// device's X25519 public key and sends ONLY ciphertext through the ephemeral relay.
-  Future<void> approveQrPairing(QrPairingRequest request) async {
+  /// Mobile Approver: Enforces max 4 linked devices, seals ONLY the encrypted
+  /// vault envelope to the target device's X25519 public key (never transmitting
+  /// raw VK), and records the linked device for remote logout management.
+  Future<List<LinkedDeviceRecord>> approveQrPairing(
+    QrPairingRequest request,
+  ) async {
     final env = _envelope;
-    final vkCopy = cloneActiveVaultKey();
-    if (env == null || vkCopy == null) {
+    if (env == null || state.phase != VaultSessionPhase.unlocked) {
       throw StateError('Vault must be unlocked to link a device.');
     }
+    if (_qrApproveInFlight) {
+      throw StateError('Pairing approval already in progress.');
+    }
+    _qrApproveInFlight = true;
     try {
+      final qrService = ref.read(qrPairingServiceProvider);
+      final existing = await qrService.loadLinkedDevices();
+      if (existing.any((d) => d.deviceId == request.sessionId)) {
+        return existing;
+      }
+      if (existing.length >= QrPairingService.maxLinkedDevices) {
+        throw StateError('device_limit_reached');
+      }
       final email = ref.read(syncStatusProvider).accountEmail;
-      await ref.read(qrPairingServiceProvider).approvePairing(
-            request: request,
-            envelope: env,
-            vaultKey: vkCopy,
-            accountEmail: email,
-          );
+      final roomId = await qrService.getOrCreateSyncRoomId();
+      await qrService.approvePairing(
+        request: request,
+        envelope: env,
+        syncRoomId: roomId,
+        accountEmail: email,
+      );
+      // Seed the shared zero-knowledge sync room so future edits auto-sync immediately.
+      unawaited(
+        qrService
+            .uploadLinkedVault(roomId: roomId, envelope: env)
+            .catchError((_) {}),
+      );
+      _startRevocationWatchIfLinked();
+      return qrService.recordLinkedDevice(
+        LinkedDeviceRecord(
+          deviceId: request.sessionId,
+          deviceLabel: request.deviceLabel,
+          linkedAtEpochSec:
+              DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000,
+        ),
+      );
+    } finally {
+      _qrApproveInFlight = false;
+    }
+  }
+
+  static bool _envelopeHeadersMatch(VaultEnvelope a, VaultEnvelope b) {
+    return a.v == b.v &&
+        a.kdf.alg == b.kdf.alg &&
+        a.kdf.saltB64 == b.kdf.saltB64 &&
+        a.kdf.mem == b.kdf.mem &&
+        a.kdf.iter == b.kdf.iter &&
+        a.kdf.par == b.kdf.par &&
+        a.wrappedByPassword.nonceB64 == b.wrappedByPassword.nonceB64 &&
+        a.wrappedByPassword.ctB64 == b.wrappedByPassword.ctB64 &&
+        a.wrappedByRecovery.nonceB64 == b.wrappedByRecovery.nonceB64 &&
+        a.wrappedByRecovery.ctB64 == b.wrappedByRecovery.ctB64;
+  }
+
+  void _scheduleLinkedSyncDebounced({bool preferLocalHeader = false}) {
+    if (preferLocalHeader) _linkedSyncPreferLocalHeader = true;
+    _linkedSyncDebounceTimer?.cancel();
+    _linkedSyncDebounceTimer = Timer(const Duration(seconds: 3), () {
+      unawaited(syncLinkedVaultNow(preferLocalHeader: _linkedSyncPreferLocalHeader));
+    });
+  }
+
+  /// Zero-knowledge 2-way WhatsApp-style auto-sync between the primary phone and
+  /// all QR-linked devices via `vault_sync/{syncRoomId}` (no Gmail needed!).
+  Future<void> syncLinkedVaultNow({bool preferLocalHeader = false}) async {
+    if (_disposed || state.phase != VaultSessionPhase.unlocked) return;
+    final roomId = await ref.read(localVaultStorageProvider).readSyncRoomId();
+    if (roomId == null || roomId.isEmpty) return;
+
+    if (_linkedSyncInFlight) {
+      _linkedSyncPendingAfter = true;
+      if (preferLocalHeader) _linkedSyncPreferLocalHeader = true;
+      return;
+    }
+
+    final startEpoch = _sessionEpoch;
+    final localEnv = _envelope;
+    final vkCopy = cloneActiveVaultKey();
+    if (localEnv == null || vkCopy == null) {
+      vkCopy?.dispose();
+      return;
+    }
+
+    _linkedSyncInFlight = true;
+    final useLocalHeader = preferLocalHeader || _linkedSyncPreferLocalHeader;
+    _linkedSyncPreferLocalHeader = false;
+
+    try {
+      final qrService = ref.read(qrPairingServiceProvider);
+      final repo = ref.read(vaultRepositoryProvider);
+      final remote = await qrService.downloadLinkedVault(roomId);
+
+      if (remote == null) {
+        await qrService.uploadLinkedVault(roomId: roomId, envelope: localEnv);
+        return;
+      }
+
+      await repo.verifyRemoteEnvelope(
+        remoteEnvelope: remote,
+        activeVaultKey: vkCopy,
+      );
+
+      final latestLocal = _envelope ?? localEnv;
+      final headersDiffer = !_envelopeHeadersMatch(latestLocal, remote);
+      final remoteActiveCount = remote.items.where((i) => !i.deleted).length;
+      final localActiveCount = latestLocal.items.where((i) => !i.deleted).length;
+
+      // Guard against accepting an unrelated empty remote header with a different VK.
+      if (headersDiffer &&
+          remoteActiveCount == 0 &&
+          localActiveCount == 0 &&
+          !useLocalHeader) {
+        return;
+      }
+
+      final mergeResult = VaultMergeEngine.merge(
+        localItems: latestLocal.items,
+        remoteItems: remote.items,
+      );
+      final adoptLocalHeader =
+          !headersDiffer ||
+          useLocalHeader ||
+          (remoteActiveCount == 0 && localActiveCount > 0);
+      final headerSrc = adoptLocalHeader ? latestLocal : remote;
+      final mergedEnvelope = VaultEnvelope(
+        v: headerSrc.v,
+        kdf: headerSrc.kdf,
+        wrappedByPassword: headerSrc.wrappedByPassword,
+        wrappedByRecovery: headerSrc.wrappedByRecovery,
+        items: mergeResult.mergedItems,
+      );
+
+      final localChanged =
+          mergeResult.localChanged || (headersDiffer && !adoptLocalHeader);
+      final remoteChanged =
+          mergeResult.remoteChanged || (headersDiffer && adoptLocalHeader);
+
+      if (localChanged) {
+        await applySyncedEnvelope(
+          mergedEnvelope,
+          expectedEpoch: startEpoch,
+        );
+      }
+      if (remoteChanged) {
+        await qrService.uploadLinkedVault(
+          roomId: roomId,
+          envelope: mergedEnvelope,
+        );
+      }
+    } catch (_) {
+      // Offline or transient network error — keep local vault untouched.
     } finally {
       vkCopy.dispose();
+      _linkedSyncInFlight = false;
+      if (_linkedSyncPendingAfter && !_disposed) {
+        _linkedSyncPendingAfter = false;
+        unawaited(
+          syncLinkedVaultNow(preferLocalHeader: _linkedSyncPreferLocalHeader),
+        );
+      }
     }
+  }
+
+  void _startRevocationWatchIfLinked() {
+    _revocationTimer?.cancel();
+    _revocationTimer = Timer.periodic(
+      const Duration(seconds: 30),
+      (_) {
+        unawaited(checkRemoteRevocationNow());
+        unawaited(syncLinkedVaultNow());
+      },
+    );
+  }
+
+  /// Checks whether this QR-linked device was remotely revoked by the primary phone.
+  /// Returns `true` and immediately wipes the local vault if revoked.
+  Future<bool> checkRemoteRevocationNow() async {
+    if (_disposed) return false;
+    final storage = ref.read(localVaultStorageProvider);
+    final ownId = await storage.readOwnLinkedDeviceId();
+    final roomId = await storage.readSyncRoomId();
+    if ((ownId == null || ownId.isEmpty) && (roomId == null || roomId.isEmpty)) {
+      _revocationTimer?.cancel();
+      return false;
+    }
+    if (ownId == null || ownId.isEmpty) return false;
+    final qrService = ref.read(qrPairingServiceProvider);
+    final revoked = await qrService.checkOwnDeviceRevoked(ownId);
+    if (!revoked || _disposed) return false;
+    await _wipeLocalForRemoteLogout();
+    state = state.copyWith(
+      phase: VaultSessionPhase.noVault,
+      items: const [],
+      pendingRecoveryKey: null,
+      isBusy: false,
+      biometricReady: false,
+      unlockedViaRecoveryKey: false,
+      justLinkedViaQr: false,
+    );
+    return true;
+  }
+
+  Future<void> _wipeLocalForRemoteLogout() async {
+    _idleTimer?.cancel();
+    _revocationTimer?.cancel();
+    _linkedSyncDebounceTimer?.cancel();
+    _sessionEpoch++;
+    PasswordStrengthEvaluator.clearCache();
+    _disposeKeyMaterial();
+    _envelope = null;
+    final storage = ref.read(localVaultStorageProvider);
+    await storage.deleteVault();
+    await storage.clearSealedPendingLogins();
+    await storage.deleteSealPublicKey();
+    await ref.read(biometricKeyServiceProvider).clearBiometricKey();
+    await ref.read(qrPairingServiceProvider).saveOwnLinkedDeviceId(null);
+    await ref.read(qrPairingServiceProvider).saveSyncRoomId(null);
   }
 
   /// Unseals any logins saved without password while locked, saves them into the

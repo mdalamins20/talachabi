@@ -46,7 +46,7 @@ class TalachabiAutofillService : AutofillService() {
     private fun resolveAppName(pkg: String): String? {
         return try {
             val info = packageManager.getApplicationInfo(pkg, 0)
-            packageManager.getApplicationLabel(info)?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+            packageManager.getApplicationLabel(info).toString().trim().takeIf { it.isNotEmpty() }
         } catch (_: Throwable) {
             null
         }

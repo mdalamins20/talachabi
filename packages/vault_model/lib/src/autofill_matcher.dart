@@ -70,8 +70,9 @@ class AutofillMatcher {
     'com.kiwibrowser.browser',
   };
 
-  /// Multi-label public suffixes so registrable domain extraction does not treat
-  /// `.co.uk` or `.com.bd` as a shared registrable domain across unrelated sites.
+  /// Multi-label public suffixes & multi-tenant hosting platforms so registrable
+  /// domain extraction never treats unrelated tenants (e.g. `a.web.app` vs `b.web.app`
+  /// or `a.github.io` vs `b.github.io`) as the same domain.
   static const Set<String> _multiPartSuffixes = {
     'co.uk',
     'org.uk',
@@ -100,6 +101,35 @@ class AutofillMatcher {
     'co.nz',
     'co.za',
     'co.kr',
+    'co.id',
+    'com.cn',
+    'com.hk',
+    'com.tw',
+    'com.mx',
+    'com.ar',
+    'co.il',
+    'com.vn',
+    'com.ph',
+    'co.th',
+    // Multi-tenant hosting platforms (PSL private suffixes)
+    'web.app',
+    'firebaseapp.com',
+    'github.io',
+    'gitlab.io',
+    'vercel.app',
+    'netlify.app',
+    'pages.dev',
+    'workers.dev',
+    'herokuapp.com',
+    'appspot.com',
+    'azurewebsites.net',
+    'cloudfront.net',
+    'blogspot.com',
+    'fly.dev',
+    'onrender.com',
+    'railway.app',
+    'repl.co',
+    's3.amazonaws.com',
   };
 
   // DECISION: Only explicitly vetted official Android package IDs map to their

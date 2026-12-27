@@ -2,13 +2,14 @@ import { isSafeFrameForFill, registrableDomain } from '../vault/domainMatch';
 import type {
   ContentFillMessage,
   PageAutofillStatus,
-  PendingSaveCandidate,
   RuntimeRequest,
   RuntimeResponse,
+  SafePendingSaveInfo,
 } from '../shared/messages';
 
-const LAST_ID_STORAGE_KEY = '__talachabi_last_login_id_v1';
 const LAST_ID_TTL_MS = 10 * 60 * 1000;
+let lastTypedIdentifier = '';
+let lastTypedIdentifierTs = 0;
 
 /** Recursively collects <input> elements across Document and open Shadow DOM roots. */
 function queryAllInputsDeep(root: Document | HTMLElement | ShadowRoot): HTMLInputElement[] {
@@ -165,34 +166,20 @@ function findLoginInputs(root: Document | HTMLFormElement | HTMLElement): {
   return { usernameInput, passwordInput };
 }
 
-// Track email / phone / username across multi-step logins (e.g., Google / Microsoft).
+// Track email / phone / username strictly in isolated content-script RAM (never page sessionStorage).
 function rememberIdentifier(val: string): void {
   const clean = val.trim();
   if (!clean || clean.length > 200) return;
-  try {
-    sessionStorage.setItem(
-      LAST_ID_STORAGE_KEY,
-      JSON.stringify({ value: clean, ts: Date.now() }),
-    );
-  } catch {
-    // Ignore restricted storage contexts.
-  }
+  lastTypedIdentifier = clean;
+  lastTypedIdentifierTs = Date.now();
 }
 
 function recallRecentIdentifier(): string {
-  try {
-    const raw = sessionStorage.getItem(LAST_ID_STORAGE_KEY);
-    if (!raw) return '';
-    const parsed = JSON.parse(raw) as { value?: string; ts?: number };
-    if (
-      parsed.value &&
-      parsed.ts &&
-      Date.now() - parsed.ts <= LAST_ID_TTL_MS
-    ) {
-      return parsed.value;
-    }
-  } catch {
-    // Ignore storage read errors.
+  if (
+    lastTypedIdentifier &&
+    Date.now() - lastTypedIdentifierTs <= LAST_ID_TTL_MS
+  ) {
+    return lastTypedIdentifier;
   }
   return '';
 }
@@ -263,7 +250,8 @@ function showInPageSaveBanner(params: {
   hostname: string;
   url: string;
   username: string;
-  password: string;
+  password?: string;
+  usePendingFromWorker?: boolean;
 }): void {
   if (window !== window.top) return;
   dismissSaveBanner();
@@ -359,13 +347,19 @@ function showInPageSaveBanner(params: {
   saveBtn.addEventListener('click', async () => {
     saveBtn.disabled = true;
     saveBtn.textContent = 'Saving...';
-    const res = await sendBg<{ sealed?: boolean; queuedInSession?: boolean }>({
-      type: 'QUICK_SAVE_LOGIN',
-      title: titleInput.value.trim() || params.hostname,
-      username: userInput.value.trim(),
-      password: params.password,
-      url: params.url,
-    });
+    const res = params.usePendingFromWorker
+      ? await sendBg<{ sealed?: boolean; queuedInSession?: boolean }>({
+          type: 'CONFIRM_PENDING_SAVE',
+          title: titleInput.value.trim() || params.hostname,
+          username: userInput.value.trim(),
+        })
+      : await sendBg<{ sealed?: boolean; queuedInSession?: boolean }>({
+          type: 'QUICK_SAVE_LOGIN',
+          title: titleInput.value.trim() || params.hostname,
+          username: userInput.value.trim(),
+          password: params.password ?? '',
+          url: params.url,
+        });
     if (res.ok) {
       statusEl.style.color = '#3DD68C';
       statusEl.textContent = res.data?.queuedInSession
@@ -436,19 +430,18 @@ function captureCredentialsFromContainer(
 }
 
 // Re-display the Save banner on the post-login page if the login form navigated away
-// right after submit (just like Google Chrome Password Manager!).
+// right after submit (strictly exact origin; password stays inside Service Worker RAM).
 setTimeout(() => {
   if (window !== window.top || activeSaveHost) return;
-  void sendBg<PendingSaveCandidate | null>({
+  void sendBg<SafePendingSaveInfo | null>({
     type: 'GET_PENDING_SAVE',
-    pageUrl: window.location.href,
   }).then((res) => {
-    if (res.ok && res.data && res.data.password && !activeSaveHost) {
+    if (res.ok && res.data && !activeSaveHost) {
       showInPageSaveBanner({
         hostname: res.data.hostname || cleanSiteTitle(),
         url: res.data.url || window.location.origin,
         username: res.data.username || '',
-        password: res.data.password,
+        usePendingFromWorker: true,
       });
     }
   });
@@ -636,54 +629,28 @@ async function openAutofillPopoverFor(anchorInput: HTMLInputElement): Promise<vo
     }
 
     if (!data.unlocked) {
-      const pwInput = document.createElement('input');
-      pwInput.className = 'tc-pw';
-      pwInput.type = 'password';
-      pwInput.placeholder = isBn ? 'মাস্টার পাসওয়ার্ড দিন' : 'Enter master password';
+      // Security: NEVER render a Master Password <input> inside an untrusted webpage's
+      // DOM (even in closed Shadow DOM, capture-phase window keydown listeners can log
+      // keystrokes). Prompt the user to unlock inside the isolated extension popup instead.
+      const msg = document.createElement('div');
+      msg.className = 'tc-empty';
+      msg.style.marginBottom = '8px';
+      msg.textContent = isBn
+        ? 'নিরাপত্তার জন্য মাস্টার পাসওয়ার্ড শুধু তালাচাবি এক্সটেনশন পপআপে দিন।'
+        : 'For security, unlock Talachabi inside the isolated extension popup.';
 
-      const unlockBtn = document.createElement('button');
-      unlockBtn.className = 'tc-unlock-btn';
-      unlockBtn.type = 'button';
-      unlockBtn.textContent = isBn ? 'আনলক করুন' : 'Unlock Vault';
-
-      const errEl = document.createElement('div');
-      errEl.className = 'tc-err';
-
-      const doUnlock = async () => {
-        if (!pwInput.value) return;
-        unlockBtn.disabled = true;
-        unlockBtn.textContent = isBn ? 'আনলক হচ্ছে...' : 'Unlocking...';
-        errEl.textContent = '';
-        const res = await sendBg<PageAutofillStatus>({
-          type: 'UNLOCK_FOR_PAGE',
-          masterPassword: pwInput.value,
-          pageUrl: window.location.href,
-        });
-        pwInput.value = '';
-        if (res.ok && res.data) {
-          // Google Password Manager style: if exactly 1 match exists right after unlock,
-          // fill it immediately in 1 single step!
-          if (res.data.matches.length === 1) {
-            await fillMatchItem(res.data.matches[0].id);
-            return;
-          }
-          renderContent(res.data);
-        } else {
-          unlockBtn.disabled = false;
-          unlockBtn.textContent = isBn ? 'আনলক করুন' : 'Unlock Vault';
-          errEl.textContent = isBn
-            ? 'ভুল মাস্টার পাসওয়ার্ড।'
-            : 'Incorrect master password.';
-        }
-      };
-
-      unlockBtn.addEventListener('click', () => void doUnlock());
-      pwInput.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') void doUnlock();
+      const openBtn = document.createElement('button');
+      openBtn.className = 'tc-unlock-btn';
+      openBtn.type = 'button';
+      openBtn.textContent = isBn
+        ? '🔒 তালাচাবি পপআপ খুলুন'
+        : '🔒 Open Talachabi to Unlock';
+      openBtn.addEventListener('click', () => {
+        void sendBg({ type: 'OPEN_EXTENSION_POPUP' });
+        closeAutofillPopover();
       });
 
-      pop.append(pwInput, unlockBtn, errEl);
-      setTimeout(() => pwInput.focus(), 20);
+      pop.append(msg, openBtn);
       return;
     }
 

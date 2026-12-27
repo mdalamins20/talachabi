@@ -72,6 +72,8 @@ class SyncController extends Notifier<SyncStatus> {
   /// on an already-created local vault, then immediately runs a sync cycle.
   Future<bool> signInForSync() async {
     state = state.copyWith(state: SyncState.syncing, errorCode: null);
+    final sessionNotifier = ref.read(vaultSessionProvider.notifier);
+    sessionNotifier.suspendAutoLock();
     try {
       final account =
           await ref.read(cloudAuthGatewayProvider).signInWithGoogle();
@@ -106,6 +108,8 @@ class SyncController extends Notifier<SyncStatus> {
         errorCode: 'sign_in_failed',
       );
       return false;
+    } finally {
+      sessionNotifier.resumeAutoLock();
     }
   }
 

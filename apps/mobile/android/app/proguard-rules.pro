@@ -27,8 +27,9 @@
 -keep class io.flutter.** { *; }
 -keep class io.flutter.plugins.** { *; }
 
-# Keep MainActivity, AutofillService, and FileProvider intact for native channels & APK install
+# Keep MainActivity, QrCaptureActivity, AutofillService, and FileProvider intact
 -keep class com.talachabi.talachabi.MainActivity { *; }
+-keep class com.talachabi.talachabi.TalachabiQrCaptureActivity { *; }
 -keep class com.talachabi.talachabi.autofill.TalachabiAutofillService { *; }
 -keep class androidx.core.content.FileProvider { *; }
 

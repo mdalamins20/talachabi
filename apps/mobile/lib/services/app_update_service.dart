@@ -478,19 +478,30 @@ class AppUpdateService {
   ///
   /// Throws [UpdateIntegrityException] and deletes the file immediately if the
   /// SHA-256 digest does not match [artifact.sha256].
+  static const Set<String> _allowedDownloadHosts = {
+    'github.com',
+    'objects.githubusercontent.com',
+    'release-assets.githubusercontent.com',
+    'raw.githubusercontent.com',
+  };
+
+  static final RegExp _sha256HexRegex = RegExp(r'^[0-9a-f]{64}$');
+
   Future<String> downloadAndVerifyApk({
     required UpdateApkArtifact artifact,
     required void Function(DownloadProgress progress) onProgress,
   }) async {
     final uri = Uri.tryParse(artifact.url);
-    if (uri == null || uri.scheme != 'https') {
+    if (uri == null ||
+        uri.scheme != 'https' ||
+        !_allowedDownloadHosts.contains(uri.host.toLowerCase())) {
       throw const UpdateIntegrityException(
-        'Invalid or non-HTTPS download URL.',
+        'Untrusted or non-HTTPS download URL rejected.',
       );
     }
 
     final expectedHash = artifact.sha256.trim().toLowerCase();
-    if (expectedHash.length != 64) {
+    if (!_sha256HexRegex.hasMatch(expectedHash)) {
       throw const UpdateIntegrityException(
         'Release manifest is missing a valid SHA-256 checksum.',
       );

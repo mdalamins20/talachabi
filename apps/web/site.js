@@ -41,8 +41,23 @@
     }, 4500);
   }
 
+  function isSafeDownloadUrl(rawUrl) {
+    if (!rawUrl || typeof rawUrl !== 'string') return false;
+    try {
+      const parsed = new URL(rawUrl);
+      return (
+        parsed.protocol === 'https:' &&
+        (parsed.hostname === 'github.com' ||
+          parsed.hostname === 'objects.githubusercontent.com' ||
+          parsed.hostname === 'release-assets.githubusercontent.com')
+      );
+    } catch (_) {
+      return false;
+    }
+  }
+
   function triggerDirectDownload(url, filename) {
-    if (!url) return;
+    if (!isSafeDownloadUrl(url)) return;
     const isBn = getLang() === 'bn';
     const a = document.createElement('a');
     a.href = url;
@@ -62,7 +77,7 @@
   function openChromeInstallModal(zipUrl, filename) {
     const modal = document.getElementById('chrome-install-modal');
     const redownload = document.getElementById('chrome-modal-redownload');
-    if (redownload && zipUrl) {
+    if (redownload && isSafeDownloadUrl(zipUrl)) {
       redownload.href = zipUrl;
       if (filename) redownload.setAttribute('download', filename);
     }
@@ -387,7 +402,12 @@
 
     // Update Hero primary button to direct-download visitor's OS immediately (no GitHub redirect!)
     const recommendedCard = cards.find((c) => c.id === visitorOs) || cards[1];
-    if (heroBtn && recommendedCard && recommendedCard.artifact && recommendedCard.artifact.url) {
+    if (
+      heroBtn &&
+      recommendedCard &&
+      recommendedCard.artifact &&
+      isSafeDownloadUrl(recommendedCard.artifact.url)
+    ) {
       const fname = inferFilename(recommendedCard.artifact, 'Talachabi');
       heroBtn.href = recommendedCard.artifact.url;
       heroBtn.setAttribute('download', fname);
@@ -458,7 +478,7 @@
           }
         });
         actions.appendChild(extBtn);
-      } else if (item.artifact && item.artifact.url) {
+      } else if (item.artifact && isSafeDownloadUrl(item.artifact.url)) {
         const fname = inferFilename(item.artifact, `Talachabi-${item.id}`);
         const link = makeTextEl('a', 'dl-btn dl-primary', item.btnLabel);
         link.href = item.artifact.url;
@@ -482,6 +502,7 @@
       if (item.subLinks && item.subLinks.length > 0) {
         const subRow = makeTextEl('div', 'dl-sublinks');
         item.subLinks.forEach((sub) => {
+          if (!isSafeDownloadUrl(sub.url)) return;
           const subA = makeTextEl('a', 'dl-chip-link mono', sub.label);
           subA.href = sub.url;
           subA.setAttribute('download', sub.filename);

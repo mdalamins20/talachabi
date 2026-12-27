@@ -14,5 +14,13 @@
     "resolveJsonModule": true,
     "types": ["chrome", "vitest/globals", "node"]
   },
-  "include": ["src", "test", "vite.config.ts", "vitest.config.ts"]
+  "include": [
+    "src",
+    "test",
+    "vite.config.ts",
+    "vite.config.content.ts",
+    "vite.config.webvault.ts",
+    "vitest.config.ts"
+  ],
+  "exclude": ["dist", "node_modules"]
 }

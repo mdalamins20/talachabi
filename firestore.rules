@@ -1,14 +1,15 @@
 rules_version = '2';
 
 // =============================================================================
-// Assumed Data Model — Talachabi Zero-Knowledge QR Device Pairing
+// Assumed Data Model — Talachabi Zero-Knowledge QR Pairing, Revocation & Sync
 // =============================================================================
 //
 // Project: talachabi-vault-2026
-// Security Model: Capability-based ephemeral relay for unauthenticated target
-//   devices during WhatsApp-style QR pairing. Payloads are strictly client-side
-//   libsodium crypto_box_seal (X25519 + XSalsa20-Poly1305) ciphertexts; no
-//   plaintext or PII is ever written to Firestore.
+// Security Model: Capability-based relays for unauthenticated target devices
+//   during WhatsApp-style QR pairing, remote device logout, and automatic 2-way
+//   vault sync (primary mobile phone + up to 4 QR-linked devices without Gmail
+//   login on linked devices). No plaintext vault data or PII is ever written to
+//   Firestore.
 //
 // Collection: qr_pairing
 // Document ID: {sessionId}
@@ -22,7 +23,7 @@ rules_version = '2';
 //   - expiresAt: timestamp (required, immutable, request.time < expiresAt <= request.time + 5m)
 //       Ephemeral session expiry timestamp (5-minute maximum TTL).
 //
-// Access Patterns:
+// Access Patterns (qr_pairing):
 //   - list:   ALWAYS DENIED (prevents collection enumeration/scraping).
 //   - create: Allowed for a valid high-entropy sessionId with strict schema,
 //             type, size, and 5-minute TTL validation.
@@ -32,7 +33,55 @@ rules_version = '2';
 //   - update: ALWAYS DENIED (immutable once created; prevents tampering/overwrite).
 //   - delete: Allowed for a valid high-entropy sessionId (burn-after-reading by
 //             the receiving device immediately after unsealing ciphertext).
-//   - All other collections & subcollections: DEFAULT DENY.
+//
+// Collection: device_revocations
+// Document ID: {deviceId}
+//   - High-entropy URL-safe random token: 24..64 chars matching ^[A-Za-z0-9_-]+$
+//     (>= 144 bits of entropy). Shared only between mobile and the linked device.
+// Fields (all required, immutable once created, no extraneous fields allowed):
+//   - v: int (required, immutable, must equal 1)
+//       Protocol schema version.
+//   - revoked: bool (required, immutable, must equal true)
+//       Zero-knowledge revocation flag (zero PII, zero plaintext).
+//   - revokedAt: timestamp (required, immutable, request.time - 5m <= revokedAt <= request.time + 5m)
+//       Revocation timestamp bounded within +/- 5 minutes of server time.
+//
+// Access Patterns (device_revocations):
+//   - list:   ALWAYS DENIED (prevents collection enumeration/scraping).
+//   - get:    Allowed for a valid high-entropy deviceId so the linked Desktop /
+//             Chrome Extension / Web Vault device can check its own status.
+//   - create: Allowed for a valid high-entropy deviceId with strict schema,
+//             type, exact value, and +/- 5-minute timestamp validation.
+//   - update: ALWAYS DENIED (immutable once created; prevents tampering/overwrite).
+//   - delete: Allowed for a valid high-entropy deviceId (target device deletes
+//             the marker immediately after wiping its local session).
+//
+// Collection: vault_sync
+// Document ID: {roomId}
+//   - High-entropy URL-safe random token: 24..64 chars matching ^[A-Za-z0-9_-]+$
+//     (>= 144 bits of entropy). Shared only between the primary mobile phone and
+//     its up to 4 QR-linked devices (Desktop, Chrome Extension, Web Vault).
+// Fields (all required, no extraneous fields allowed):
+//   - v: int (required, must equal 1)
+//       Protocol schema version.
+//   - envJson: string (required, 1..950000 chars)
+//       Client-side Argon2id + XChaCha20-Poly1305 encrypted `talachabi-vault.json`
+//       ciphertext ONLY (zero plaintext, zero PII).
+//   - updatedAt: timestamp (required, request.time - 5m <= updatedAt <= request.time + 5m)
+//       Sync update timestamp bounded within +/- 5 minutes of server time.
+//
+// Access Patterns (vault_sync):
+//   - list:   ALWAYS DENIED (prevents collection enumeration/scraping).
+//   - get:    Allowed for a valid high-entropy roomId so primary mobile and
+//             QR-linked devices can pull the latest encrypted vault envelope.
+//   - create: Allowed for a valid high-entropy roomId with strict schema,
+//             type, size (<= 950,000 chars), and +/- 5-minute timestamp validation.
+//   - update: Allowed for a valid high-entropy roomId with identical strict
+//             schema, type, size, and +/- 5-minute timestamp validation.
+//   - delete: Allowed for a valid high-entropy roomId (primary phone purges
+//             the sync room when all linked devices are logged out).
+//
+// All other collections & subcollections: DEFAULT DENY.
 //
 // =============================================================================
 
@@ -71,6 +120,20 @@ service cloud.firestore {
              resource.data.expiresAt > request.time;
     }
 
+    // Verify revokedAt is within +/- 5 minutes of Firestore server time
+    function isValidRevocationTime(revokedAt) {
+      return revokedAt is timestamp &&
+             revokedAt >= request.time - duration.value(5, 'm') &&
+             revokedAt <= request.time + duration.value(5, 'm');
+    }
+
+    // Verify updatedAt is within +/- 5 minutes of Firestore server time
+    function isValidSyncTime(updatedAt) {
+      return updatedAt is timestamp &&
+             updatedAt >= request.time - duration.value(5, 'm') &&
+             updatedAt <= request.time + duration.value(5, 'm');
+    }
+
     // =========================================================================
     // Domain Validators
     // =========================================================================
@@ -84,6 +147,27 @@ service cloud.firestore {
              data.ct.size() > 0 &&
              data.ct.size() <= 950000 &&
              isValidExpiry(data.expiresAt);
+    }
+
+    // Validate zero-knowledge remote device revocation marker schema and bounds
+    function isValidDeviceRevocationPayload(data) {
+      return hasExactFields(['v', 'revoked', 'revokedAt']) &&
+             data.v is int &&
+             data.v == 1 &&
+             data.revoked is bool &&
+             data.revoked == true &&
+             isValidRevocationTime(data.revokedAt);
+    }
+
+    // Validate zero-knowledge 2-way vault sync payload schema, types, size, and time
+    function isValidVaultSyncPayload(data) {
+      return hasExactFields(['v', 'envJson', 'updatedAt']) &&
+             data.v is int &&
+             data.v == 1 &&
+             data.envJson is string &&
+             data.envJson.size() > 0 &&
+             data.envJson.size() <= 950000 &&
+             isValidSyncTime(data.updatedAt);
     }
 
     // =========================================================================
@@ -110,6 +194,50 @@ service cloud.firestore {
 
       // Allow burn-after-reading delete for a valid high-entropy sessionId
       allow delete: if isValidSessionId(sessionId);
+    }
+
+    // =========================================================================
+    // Zero-Knowledge Remote Device Revocation Collection
+    // =========================================================================
+
+    match /device_revocations/{deviceId} {
+      // NEVER allow listing/querying the collection
+      allow list: if false;
+
+      // Allow single-doc get only for a valid high-entropy deviceId so the
+      // linked device can check whether it has been remotely revoked
+      allow get: if isValidSessionId(deviceId);
+
+      // Allow create only with a valid high-entropy deviceId and strict schema
+      allow create: if isValidSessionId(deviceId) &&
+                       isValidDeviceRevocationPayload(request.resource.data);
+
+      // Immutable once created — prevents tampering or overwriting
+      allow update: if false;
+
+      // Allow target device to delete the marker after wiping its local session
+      allow delete: if isValidSessionId(deviceId);
+    }
+
+    // =========================================================================
+    // Zero-Knowledge 2-Way Vault Sync Collection
+    // =========================================================================
+
+    match /vault_sync/{roomId} {
+      // NEVER allow listing/querying the collection
+      allow list: if false;
+
+      // Allow single-doc get only for a valid high-entropy roomId so primary
+      // mobile and up to 4 QR-linked devices can pull encrypted vault updates
+      allow get: if isValidSessionId(roomId);
+
+      // Allow create and update only with a valid high-entropy roomId and
+      // strict zero-knowledge payload validation (prevents Update Bypass)
+      allow create, update: if isValidSessionId(roomId) &&
+                               isValidVaultSyncPayload(request.resource.data);
+
+      // Allow primary phone to purge sync room when all linked devices log out
+      allow delete: if isValidSessionId(roomId);
     }
 
     // =========================================================================

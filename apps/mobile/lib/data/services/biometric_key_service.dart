@@ -129,6 +129,15 @@ class BiometricKeyService {
     }
   }
 
+  /// Clears persistent failed unlock counter (e.g. after successful Recovery Key unlock).
+  Future<void> resetFailedAttempts() async {
+    try {
+      await _secureStorage.write(key: _failedAttemptsKey, value: '0');
+    } catch (_) {
+      // Ignore in test environments.
+    }
+  }
+
   /// Computes local exponential backoff delay (seconds) after 5 failed attempts.
   static int backoffDelaySeconds(int failedAttempts) {
     if (failedAttempts < maxFailedAttemptsBeforeMasterPassword) return 0;

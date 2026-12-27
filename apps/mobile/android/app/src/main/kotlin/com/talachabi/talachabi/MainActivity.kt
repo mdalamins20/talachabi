@@ -1,5 +1,6 @@
 package com.talachabi.talachabi
 
+import android.Manifest
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipDescription
@@ -18,7 +19,10 @@ import android.view.autofill.AutofillId
 import android.view.autofill.AutofillManager
 import android.view.autofill.AutofillValue
 import android.widget.RemoteViews
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.RequiresApi
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
@@ -41,8 +45,47 @@ class MainActivity : FlutterFragmentActivity() {
     private val qrScanLauncher = registerForActivityResult(ScanContract()) { scanResult ->
         val pending = pendingQrScanResult
         pendingQrScanResult = null
-        if (pending != null) {
-            pending.success(scanResult.contents)
+        pending?.success(scanResult.contents)
+    }
+    private val cameraPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            launchZxingQrScanner()
+        } else {
+            val pending = pendingQrScanResult
+            pendingQrScanResult = null
+            val permanentlyDenied = !ActivityCompat.shouldShowRequestPermissionRationale(
+                this,
+                Manifest.permission.CAMERA,
+            )
+            pending?.error(
+                if (permanentlyDenied) "camera_permission_permanently_denied" else "camera_permission_denied",
+                if (permanentlyDenied) {
+                    "Camera permission is permanently denied. Enable Camera in Android App Settings."
+                } else {
+                    "Camera permission is required to scan QR codes."
+                },
+                null,
+            )
+        }
+    }
+
+    private fun launchZxingQrScanner() {
+        try {
+            val options = ScanOptions().apply {
+                setCaptureActivity(TalachabiQrCaptureActivity::class.java)
+                setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                setPrompt("")
+                setBeepEnabled(false)
+                setOrientationLocked(true)
+                setBarcodeImageEnabled(false)
+            }
+            qrScanLauncher.launch(options)
+        } catch (e: Exception) {
+            val pending = pendingQrScanResult
+            pendingQrScanResult = null
+            pending?.error("scanner_launch_failed", e.message ?: "Could not open camera scanner", null)
         }
     }
 
@@ -234,22 +277,32 @@ class MainActivity : FlutterFragmentActivity() {
             when (call.method) {
                 "scanQrCode" -> {
                     if (pendingQrScanResult != null) {
-                        result.success(null)
+                        result.error("scanner_busy", "Scanner already active", null)
                         return@setMethodCallHandler
                     }
                     pendingQrScanResult = result
+                    val hasCameraPerm = ContextCompat.checkSelfPermission(
+                        this,
+                        Manifest.permission.CAMERA,
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (hasCameraPerm) {
+                        launchZxingQrScanner()
+                    } else {
+                        cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                    }
+                }
+                "openAppSettings" -> {
                     try {
-                        val options = ScanOptions().apply {
-                            setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                            setPrompt("Scan Talachabi QR code")
-                            setBeepEnabled(false)
-                            setOrientationLocked(true)
-                            setBarcodeImageEnabled(false)
+                        val settingsIntent = Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:$packageName"),
+                        ).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         }
-                        qrScanLauncher.launch(options)
+                        startActivity(settingsIntent)
+                        result.success(true)
                     } catch (_: Exception) {
-                        pendingQrScanResult = null
-                        result.success(null)
+                        result.success(false)
                     }
                 }
                 else -> result.notImplemented()

@@ -61,7 +61,7 @@ class VaultHealthSummary {
     for (final item in logins) {
       final pw = item.login?.password ?? '';
       if (pw.isNotEmpty) {
-        final strength = PasswordStrengthEvaluator.evaluate(
+        final strength = PasswordStrengthEvaluator.evaluateFast(
           pw,
           userInputs: [item.title, item.login?.username ?? ''],
         );

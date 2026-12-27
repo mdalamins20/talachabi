@@ -26,6 +26,14 @@ import {
   GoogleDriveAppDataClient,
 } from '../sync/driveClient';
 import { syncVaultWithDrive } from '../sync/syncEngine';
+import {
+  checkDeviceRevoked,
+  createQrPairingSession,
+  disposeQrPairingSession,
+  pollQrPairingOnce,
+  syncLinkedVaultRoom,
+  type QrPairingSession,
+} from '../sync/qrPairing';
 import { findMatchingLoginsForUrl, registrableDomain } from '../vault/domainMatch';
 import {
   DEFAULT_EXTENSION_SETTINGS,
@@ -55,12 +63,60 @@ const LOCAL_SYNC_META_KEY = 'talachabi_sync_meta';
 const LOCAL_OAUTH_CLIENT_ID_KEY = 'talachabi_oauth_client_id';
 const LOCAL_SEAL_PUBKEY_KEY = 'talachabi_seal_pubkey_b64';
 const LOCAL_SEALED_QUEUE_KEY = 'talachabi_sealed_pending_logins';
+const LOCAL_LINKED_DEVICE_ID_KEY = 'talachabi_linked_device_id';
+const LOCAL_SYNC_ROOM_ID_KEY = 'talachabi_sync_room_id';
 
 const SESSION_VK_KEY = 'talachabi_session_vk_b64';
 const SESSION_PENDING_SAVE_KEY = 'talachabi_pending_save';
 const SESSION_AUTO_SAVE_QUEUE_KEY = 'talachabi_session_autosave_queue';
 const SESSION_WEB_AUTH_TOKEN_KEY = 'talachabi_web_auth_token';
+const SESSION_QR_PAIRING_KEY = 'talachabi_qr_pairing_session_v1';
 const AUTOLOCK_ALARM = 'talachabi_autolock';
+const REVOCATION_CHECK_ALARM = 'talachabi_revocation_check';
+let lastRevocationCheckMs = 0;
+let lastLinkedSyncMs = 0;
+
+interface StoredQrPairingSession {
+  sessionId: string;
+  publicKeyB64: string;
+  privateKeyB64: string;
+  deviceLabel: string;
+  qrUri: string;
+  expiresAtMs: number;
+}
+
+async function getOrCreateExtensionQrSession(
+  forceRefresh = false,
+): Promise<QrPairingSession> {
+  const sodium = await getSodium();
+  if (!forceRefresh) {
+    const res = await chrome.storage.session.get(SESSION_QR_PAIRING_KEY);
+    const saved = res[SESSION_QR_PAIRING_KEY] as
+      | StoredQrPairingSession
+      | undefined;
+    if (saved && Date.now() < saved.expiresAtMs - 10_000) {
+      return {
+        sessionId: saved.sessionId,
+        publicKey: fromBase64(sodium, saved.publicKeyB64),
+        privateKey: fromBase64(sodium, saved.privateKeyB64),
+        deviceLabel: saved.deviceLabel,
+        qrUri: saved.qrUri,
+        expiresAtMs: saved.expiresAtMs,
+      };
+    }
+  }
+  const fresh = createQrPairingSession(sodium, 'Chrome Extension');
+  const toStore: StoredQrPairingSession = {
+    sessionId: fresh.sessionId,
+    publicKeyB64: toBase64(sodium, fresh.publicKey),
+    privateKeyB64: toBase64(sodium, fresh.privateKey),
+    deviceLabel: fresh.deviceLabel,
+    qrUri: fresh.qrUri,
+    expiresAtMs: fresh.expiresAtMs,
+  };
+  await chrome.storage.session.set({ [SESSION_QR_PAIRING_KEY]: toStore });
+  return fresh;
+}
 
 interface SyncMeta {
   signedIn: boolean;
@@ -81,6 +137,108 @@ async function configureSessionStorageSecurity(): Promise<void> {
   } catch {
     // Older Chromium versions without setAccessLevel
   }
+}
+
+async function readLinkedDeviceId(): Promise<string | null> {
+  const res = await chrome.storage.local.get(LOCAL_LINKED_DEVICE_ID_KEY);
+  const val = res[LOCAL_LINKED_DEVICE_ID_KEY];
+  return typeof val === 'string' && val.length > 0 ? val : null;
+}
+
+async function writeLinkedDeviceId(deviceId: string | null): Promise<void> {
+  if (!deviceId) {
+    await chrome.storage.local.remove(LOCAL_LINKED_DEVICE_ID_KEY);
+    await chrome.alarms.clear(REVOCATION_CHECK_ALARM);
+  } else {
+    await chrome.storage.local.set({ [LOCAL_LINKED_DEVICE_ID_KEY]: deviceId });
+    chrome.alarms.create(REVOCATION_CHECK_ALARM, { periodInMinutes: 1 });
+  }
+}
+
+async function readSyncRoomId(): Promise<string | null> {
+  const res = await chrome.storage.local.get(LOCAL_SYNC_ROOM_ID_KEY);
+  const val = res[LOCAL_SYNC_ROOM_ID_KEY];
+  return typeof val === 'string' && val.length >= 24 ? val : null;
+}
+
+async function writeSyncRoomId(roomId: string | null | undefined): Promise<void> {
+  if (!roomId) {
+    await chrome.storage.local.remove(LOCAL_SYNC_ROOM_ID_KEY);
+  } else {
+    await chrome.storage.local.set({ [LOCAL_SYNC_ROOM_ID_KEY]: roomId });
+  }
+}
+
+async function runLinkedVaultSync(force = false): Promise<void> {
+  const now = Date.now();
+  if (!force && now - lastLinkedSyncMs < 15_000) return;
+  const roomId = await readSyncRoomId();
+  if (!roomId) return;
+  if (!(await ensureUnlockedFromSession()) || !inMemoryVk) return;
+  const localEnv = await readLocalEnvelope();
+  if (!localEnv) return;
+
+  lastLinkedSyncMs = now;
+  try {
+    const sodium = await getSodium();
+    const outcome = await syncLinkedVaultRoom({
+      sodium,
+      roomId,
+      localEnvelope: localEnv,
+      vaultKey: inMemoryVk,
+    });
+    if (outcome.localChanged) {
+      await writeLocalEnvelope(outcome.mergedEnvelope);
+      inMemoryItems = await decryptAllActive(
+        sodium,
+        outcome.mergedEnvelope,
+        inMemoryVk,
+      );
+      void chrome.runtime
+        .sendMessage({ type: 'TALACHABI_STATE_CHANGED' })
+        .catch(() => {});
+    }
+    const meta = await readSyncMeta();
+    if (!meta.signedIn) {
+      currentSyncState = 'synced';
+      currentSyncErrorCode = null;
+      await writeSyncMeta({
+        ...meta,
+        lastSyncedAt: Date.now(),
+      });
+    }
+  } catch {
+    // Offline or transient error — keep local vault intact.
+  }
+}
+
+async function checkAndApplyRemoteRevocation(force = false): Promise<boolean> {
+  const now = Date.now();
+  if (!force && now - lastRevocationCheckMs < 20_000) return false;
+  lastRevocationCheckMs = now;
+  const deviceId = await readLinkedDeviceId();
+  if (!deviceId) return false;
+  const revoked = await checkDeviceRevoked(deviceId);
+  if (!revoked) return false;
+
+  zeroBytes(inMemoryVk);
+  inMemoryVk = null;
+  inMemoryItems = [];
+  currentSyncState = 'localOnly';
+  currentSyncErrorCode = null;
+  await chrome.storage.session.remove([SESSION_VK_KEY, SESSION_PENDING_SAVE_KEY]);
+  await chrome.storage.local.remove([
+    LOCAL_ENVELOPE_KEY,
+    LOCAL_SYNC_META_KEY,
+    LOCAL_SEAL_PUBKEY_KEY,
+    LOCAL_SEALED_QUEUE_KEY,
+    LOCAL_LINKED_DEVICE_ID_KEY,
+    LOCAL_SYNC_ROOM_ID_KEY,
+  ]);
+  await chrome.alarms.clear(AUTOLOCK_ALARM);
+  await chrome.alarms.clear(REVOCATION_CHECK_ALARM);
+  void chrome.runtime.sendMessage({ type: 'TALACHABI_STATE_CHANGED' }).catch(() => {});
+  return true;
 }
 
 async function readLocalEnvelope(): Promise<VaultEnvelope | null> {
@@ -611,7 +769,8 @@ async function buildSnapshot(): Promise<PopupStateSnapshot> {
     (pendingRes[SESSION_PENDING_SAVE_KEY] as PendingSaveCandidate | undefined) ??
     null;
 
-  if (!meta.signedIn) {
+  const hasLinkedSync = Boolean(await readSyncRoomId());
+  if (!meta.signedIn && !hasLinkedSync) {
     currentSyncState = 'localOnly';
   } else if (currentSyncState === 'localOnly') {
     currentSyncState = 'synced';
@@ -635,11 +794,55 @@ async function buildSnapshot(): Promise<PopupStateSnapshot> {
   };
 }
 
+const CONTENT_SCRIPT_ALLOWED_ACTIONS = new Set<RuntimeRequest['type']>([
+  'CAPTURE_SAVE_CANDIDATE',
+  'QUICK_SAVE_LOGIN',
+  'GET_PENDING_SAVE',
+  'CONFIRM_PENDING_SAVE',
+  'DISMISS_PENDING_SAVE',
+  'GET_PAGE_AUTOFILL',
+  'GET_FILL_CREDENTIAL_FOR_PAGE',
+  'OPEN_EXTENSION_POPUP',
+]);
+
+function isTrustedExtensionPage(sender: chrome.runtime.MessageSender): boolean {
+  const extBase = chrome.runtime.getURL('');
+  return (
+    sender.id === chrome.runtime.id &&
+    !sender.tab &&
+    typeof sender.url === 'string' &&
+    sender.url.startsWith(extBase)
+  );
+}
+
+function getTopFrameSenderUrl(sender: chrome.runtime.MessageSender): string | null {
+  if (sender.id !== chrome.runtime.id) return null;
+  if (!sender.tab || sender.frameId !== 0) return null;
+  const tabUrl = sender.tab.url;
+  if (!tabUrl || (!tabUrl.startsWith('https://') && !tabUrl.startsWith('http://'))) {
+    return null;
+  }
+  return tabUrl;
+}
+
 async function handleRequest(
   req: RuntimeRequest,
+  sender: chrome.runtime.MessageSender,
 ): Promise<RuntimeResponse<unknown>> {
+  const trustedExt = isTrustedExtensionPage(sender);
+  if (!trustedExt) {
+    if (!CONTENT_SCRIPT_ALLOWED_ACTIONS.has(req.type)) {
+      return { ok: false, error: 'unauthorized_sender' };
+    }
+    if (!getTopFrameSenderUrl(sender)) {
+      return { ok: false, error: 'unsafe_frame' };
+    }
+  }
+
   switch (req.type) {
     case 'GET_STATE': {
+      await checkAndApplyRemoteRevocation(false);
+      await runLinkedVaultSync(false);
       return { ok: true, data: await buildSnapshot() };
     }
 
@@ -653,10 +856,11 @@ async function handleRequest(
         iter: DEFAULT_KDF_ITER,
         par: DEFAULT_KDF_PAR,
       };
-      const vk = sodium.randombytes_buf(KEY_BYTES);
-      const recoveryRaw = sodium.randombytes_buf(KEY_BYTES);
       const kek = deriveKek(sodium, req.masterPassword, kdf);
+      let vk: Uint8Array | null = null;
+      const recoveryRaw = sodium.randombytes_buf(KEY_BYTES);
       try {
+        vk = sodium.randombytes_buf(KEY_BYTES);
         const wrappedByPassword = wrapVaultKeyWithPassword(sodium, vk, kek);
         const wrappedByRecovery = wrapVaultKeyWithRecoveryKey(
           sodium,
@@ -673,13 +877,18 @@ async function handleRequest(
           items: [],
         };
         await writeLocalEnvelope(envelope);
+        await writeLinkedDeviceId(null);
+        await writeSyncRoomId(null);
+        await chrome.storage.local.remove(LOCAL_SEALED_QUEUE_KEY);
+        await chrome.storage.session.remove(SESSION_AUTO_SAVE_QUEUE_KEY);
         zeroBytes(inMemoryVk);
         inMemoryVk = vk;
+        vk = null;
         inMemoryItems = [];
         await chrome.storage.session.set({
-          [SESSION_VK_KEY]: toBase64(sodium, vk),
+          [SESSION_VK_KEY]: toBase64(sodium, inMemoryVk),
         });
-        await ensureSealPublicKeyStored(sodium, vk);
+        await ensureSealPublicKeyStored(sodium, inMemoryVk);
         await scheduleAutoLock();
 
         return {
@@ -690,35 +899,44 @@ async function handleRequest(
           },
         };
       } finally {
+        zeroBytes(vk);
         zeroBytes(kek);
         zeroBytes(recoveryRaw);
       }
     }
 
     case 'UNLOCK_PASSWORD': {
+      if (await checkAndApplyRemoteRevocation(true)) {
+        return { ok: false, error: 'device_revoked' };
+      }
       const sodium = await getSodium();
       const envelope = await readLocalEnvelope();
       if (!envelope) return { ok: false, error: 'no_vault' };
       const kek = deriveKek(sodium, req.masterPassword, envelope.kdf);
+      let vk: Uint8Array | null = null;
       try {
-        const vk = unwrapVaultKeyWithPassword(
+        vk = unwrapVaultKeyWithPassword(
           sodium,
           envelope.wrappedByPassword,
           kek,
           envelope.v,
         );
+        const decrypted = await decryptAllActive(sodium, envelope, vk);
         zeroBytes(inMemoryVk);
         inMemoryVk = vk;
-        inMemoryItems = await decryptAllActive(sodium, envelope, vk);
+        vk = null;
+        inMemoryItems = decrypted;
         await chrome.storage.session.set({
-          [SESSION_VK_KEY]: toBase64(sodium, vk),
+          [SESSION_VK_KEY]: toBase64(sodium, inMemoryVk),
         });
-        await ensureSealPublicKeyStored(sodium, vk);
-        await flushSealedPendingLogins(sodium, vk);
+        await ensureSealPublicKeyStored(sodium, inMemoryVk);
+        await flushSealedPendingLogins(sodium, inMemoryVk);
         await scheduleAutoLock();
         void runCloudSync();
+        void runLinkedVaultSync(true);
         return { ok: true, data: await buildSnapshot() };
       } catch {
+        zeroBytes(vk);
         return { ok: false, error: 'wrong_password' };
       } finally {
         zeroBytes(kek);
@@ -749,6 +967,7 @@ async function handleRequest(
       await chrome.action.setBadgeText({ text: '' });
       await scheduleAutoLock();
       void runCloudSync();
+      void runLinkedVaultSync(true);
 
       return { ok: true, data: await buildSnapshot() };
     }
@@ -767,6 +986,7 @@ async function handleRequest(
           await chrome.action.setBadgeText({ text: '' });
           await scheduleAutoLock();
           void runCloudSync();
+          void runLinkedVaultSync(true);
           return {
             ok: true,
             data: { sealed: false, snapshot: await buildSnapshot() },
@@ -827,6 +1047,14 @@ async function handleRequest(
     }
 
     case 'GET_PENDING_SAVE': {
+      const senderUrl = getTopFrameSenderUrl(sender);
+      if (!senderUrl) return { ok: true, data: null };
+      let senderOrigin = '';
+      try {
+        senderOrigin = new URL(senderUrl).origin;
+      } catch {
+        return { ok: true, data: null };
+      }
       const sessRes = await chrome.storage.session.get(SESSION_PENDING_SAVE_KEY);
       const pending = sessRes[SESSION_PENDING_SAVE_KEY] as
         | PendingSaveCandidate
@@ -834,20 +1062,67 @@ async function handleRequest(
       if (!pending || Date.now() - pending.capturedAt > 45_000) {
         return { ok: true, data: null };
       }
-      const reqDomain = registrableDomain(req.pageUrl);
-      const pendingDomain = registrableDomain(pending.url || pending.origin);
-      if (reqDomain && pendingDomain && reqDomain === pendingDomain) {
-        return { ok: true, data: pending };
+      // Strict exact origin match + NEVER return raw password to content script!
+      if (pending.origin === senderOrigin) {
+        return {
+          ok: true,
+          data: {
+            origin: pending.origin,
+            hostname: pending.hostname,
+            url: pending.url,
+            username: pending.username,
+          },
+        };
       }
       return { ok: true, data: null };
     }
 
+    case 'CONFIRM_PENDING_SAVE': {
+      const senderUrl = getTopFrameSenderUrl(sender);
+      if (!senderUrl) return { ok: false, error: 'unsafe_frame' };
+      let senderOrigin = '';
+      try {
+        senderOrigin = new URL(senderUrl).origin;
+      } catch {
+        return { ok: false, error: 'unsafe_frame' };
+      }
+      const sessRes = await chrome.storage.session.get(SESSION_PENDING_SAVE_KEY);
+      const pending = sessRes[SESSION_PENDING_SAVE_KEY] as
+        | PendingSaveCandidate
+        | undefined;
+      if (!pending || pending.origin !== senderOrigin || !pending.password) {
+        return { ok: false, error: 'no_pending_save' };
+      }
+      return handleRequest(
+        {
+          type: 'QUICK_SAVE_LOGIN',
+          title: req.title.trim() || pending.hostname,
+          username: req.username.trim(),
+          password: pending.password,
+          url: pending.url,
+        },
+        sender,
+      );
+    }
+
+    case 'OPEN_EXTENSION_POPUP': {
+      try {
+        await chrome.action.openPopup();
+      } catch {
+        await chrome.action.setBadgeBackgroundColor({ color: '#F2B134' });
+        await chrome.action.setBadgeText({ text: '🔒' });
+      }
+      return { ok: true };
+    }
+
     case 'GET_PAGE_AUTOFILL': {
+      const senderUrl = getTopFrameSenderUrl(sender);
+      if (!senderUrl) return { ok: false, error: 'unsafe_frame' };
       const envelope = await readLocalEnvelope();
       const settings = await readSettings();
       const unlocked = await ensureUnlockedFromSession();
       const matches = unlocked
-        ? findMatchingLoginsForUrl(inMemoryItems, req.pageUrl).map((i) => ({
+        ? findMatchingLoginsForUrl(inMemoryItems, senderUrl).map((i) => ({
             id: i.id,
             title: i.title,
             username: i.login?.username ?? '',
@@ -862,58 +1137,15 @@ async function handleRequest(
       return { ok: true, data };
     }
 
-    case 'UNLOCK_FOR_PAGE': {
-      const sodium = await getSodium();
-      const envelope = await readLocalEnvelope();
-      if (!envelope) return { ok: false, error: 'no_vault' };
-      const kek = deriveKek(sodium, req.masterPassword, envelope.kdf);
-      try {
-        const vk = unwrapVaultKeyWithPassword(
-          sodium,
-          envelope.wrappedByPassword,
-          kek,
-          envelope.v,
-        );
-        zeroBytes(inMemoryVk);
-        inMemoryVk = vk;
-        inMemoryItems = await decryptAllActive(sodium, envelope, vk);
-        await chrome.storage.session.set({
-          [SESSION_VK_KEY]: toBase64(sodium, vk),
-        });
-        await ensureSealPublicKeyStored(sodium, vk);
-        await flushSealedPendingLogins(sodium, vk);
-        await scheduleAutoLock();
-        void runCloudSync();
-
-        const settings = await readSettings();
-        const matches = findMatchingLoginsForUrl(inMemoryItems, req.pageUrl).map(
-          (i) => ({
-            id: i.id,
-            title: i.title,
-            username: i.login?.username ?? '',
-          }),
-        );
-        const data: PageAutofillStatus = {
-          hasVault: true,
-          unlocked: true,
-          locale: settings.locale,
-          matches,
-        };
-        return { ok: true, data };
-      } catch {
-        return { ok: false, error: 'wrong_password' };
-      } finally {
-        zeroBytes(kek);
-      }
-    }
-
     case 'GET_FILL_CREDENTIAL_FOR_PAGE': {
+      const senderUrl = getTopFrameSenderUrl(sender);
+      if (!senderUrl) return { ok: false, error: 'unsafe_frame' };
       if (!(await ensureUnlockedFromSession())) {
         return { ok: false, error: 'locked' };
       }
       const item = inMemoryItems.find((i) => i.id === req.itemId);
       if (!item?.login) return { ok: false, error: 'not_found' };
-      const verified = findMatchingLoginsForUrl([item], req.pageUrl);
+      const verified = findMatchingLoginsForUrl([item], senderUrl);
       if (verified.length === 0) {
         return { ok: false, error: 'domain_mismatch' };
       }
@@ -962,6 +1194,7 @@ async function handleRequest(
       inMemoryItems = await decryptAllActive(sodium, nextEnvelope, inMemoryVk);
       await scheduleAutoLock();
       void runCloudSync();
+      void runLinkedVaultSync(true);
       return { ok: true, data: await buildSnapshot() };
     }
 
@@ -1025,6 +1258,7 @@ async function handleRequest(
 
     case 'SYNC_NOW': {
       await runCloudSync(false, true);
+      await runLinkedVaultSync(true);
       return { ok: true, data: await buildSnapshot() };
     }
 
@@ -1075,44 +1309,84 @@ async function handleRequest(
         }
         await lockVault();
         await writeLocalEnvelope(parsed);
+        await writeLinkedDeviceId(null);
+        await writeSyncRoomId(null);
+        await chrome.storage.local.remove([
+          LOCAL_SEAL_PUBKEY_KEY,
+          LOCAL_SEALED_QUEUE_KEY,
+        ]);
+        await chrome.storage.session.remove(SESSION_AUTO_SAVE_QUEUE_KEY);
         return { ok: true, data: await buildSnapshot() };
       } catch {
         return { ok: false, error: 'invalid_vault_json' };
       }
     }
 
-    case 'COMPLETE_QR_LOGIN': {
+    case 'GET_QR_PAIRING_SESSION': {
+      const session = await getOrCreateExtensionQrSession(
+        Boolean(req.forceRefresh),
+      );
+      const qrUri = session.qrUri;
+      const expiresAtMs = session.expiresAtMs;
+      disposeQrPairingSession(session);
+      return { ok: true, data: { qrUri, expiresAtMs } };
+    }
+
+    case 'POLL_QR_PAIRING_SESSION': {
+      const sodium = await getSodium();
+      const session = await getOrCreateExtensionQrSession(false);
       try {
-        const sodium = await getSodium();
-        const parsed = JSON.parse(req.envelopeJson) as VaultEnvelope;
-        if (
-          parsed.v !== 1 ||
-          !parsed.kdf ||
-          !parsed.wrappedByPassword ||
-          !parsed.wrappedByRecovery ||
-          !Array.isArray(parsed.items)
-        ) {
-          return { ok: false, error: 'invalid_vault_json' };
+        const result = await pollQrPairingOnce(sodium, session);
+        if (!result) {
+          return {
+            ok: true,
+            data: {
+              paired: false,
+              qrUri: session.qrUri,
+              expiresAtMs: session.expiresAtMs,
+            },
+          };
         }
-        const vk = fromBase64(sodium, req.vkB64);
-        if (vk.length !== KEY_BYTES) {
-          zeroBytes(vk);
-          return { ok: false, error: 'invalid_key' };
-        }
-        const decrypted = await decryptAllActive(sodium, parsed, vk);
-        await writeLocalEnvelope(parsed);
+        await writeLocalEnvelope(result.envelope);
         zeroBytes(inMemoryVk);
-        inMemoryVk = vk;
-        inMemoryItems = decrypted;
-        await chrome.storage.session.set({
-          [SESSION_VK_KEY]: toBase64(sodium, vk),
-        });
-        await ensureSealPublicKeyStored(sodium, vk);
-        await flushSealedPendingLogins(sodium, vk);
-        await scheduleAutoLock();
-        return { ok: true, data: await buildSnapshot() };
-      } catch {
-        return { ok: false, error: 'qr_login_failed' };
+        zeroBytes(result.vaultKey);
+        inMemoryVk = null;
+        inMemoryItems = [];
+        await chrome.storage.session.remove([
+          SESSION_VK_KEY,
+          SESSION_QR_PAIRING_KEY,
+          SESSION_AUTO_SAVE_QUEUE_KEY,
+        ]);
+        await chrome.storage.local.remove([
+          LOCAL_SEAL_PUBKEY_KEY,
+          LOCAL_SEALED_QUEUE_KEY,
+        ]);
+        await writeLinkedDeviceId(result.deviceId);
+        await writeSyncRoomId(result.syncRoomId);
+        currentSyncErrorCode = null;
+        if (result.accountEmail) {
+          const prevMeta = await readSyncMeta();
+          await writeSyncMeta({
+            signedIn:
+              prevMeta.signedIn &&
+              prevMeta.accountEmail === result.accountEmail,
+            accountEmail: result.accountEmail,
+            lastSyncedAt: prevMeta.lastSyncedAt,
+          });
+        }
+        await chrome.alarms.clear(AUTOLOCK_ALARM);
+        void chrome.runtime.sendMessage({ type: 'TALACHABI_STATE_CHANGED' }).catch(() => {});
+        return {
+          ok: true,
+          data: { paired: true, snapshot: await buildSnapshot() },
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : 'qr_poll_failed',
+        };
+      } finally {
+        disposeQrPairingSession(session);
       }
     }
 
@@ -1128,10 +1402,19 @@ async function handleRequest(
 
     case 'CAPTURE_SAVE_CANDIDATE': {
       if (!req.password) return { ok: true };
+      const senderUrl = getTopFrameSenderUrl(sender);
+      let safeOrigin = req.origin;
+      if (senderUrl) {
+        try {
+          safeOrigin = new URL(senderUrl).origin;
+        } catch {
+          return { ok: false, error: 'unsafe_frame' };
+        }
+      }
       const candidate: PendingSaveCandidate = {
-        origin: req.origin,
+        origin: safeOrigin,
         hostname: req.hostname,
-        url: req.url,
+        url: safeOrigin,
         username: req.username,
         password: req.password,
         capturedAt: Date.now(),
@@ -1157,12 +1440,16 @@ void configureSessionStorageSecurity();
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === AUTOLOCK_ALARM) {
     void lockVault();
+  } else if (alarm.name === REVOCATION_CHECK_ALARM) {
+    void checkAndApplyRemoteRevocation(true).then((revoked) => {
+      if (!revoked) void runLinkedVaultSync(true);
+    });
   }
 });
 
 chrome.runtime.onMessage.addListener(
-  (message: RuntimeRequest, _sender, sendResponse) => {
-    void handleRequest(message)
+  (message: RuntimeRequest, sender, sendResponse) => {
+    void handleRequest(message, sender)
       .then((res) => sendResponse(res))
       .catch(() => sendResponse({ ok: false, error: 'internal_error' }));
     return true;

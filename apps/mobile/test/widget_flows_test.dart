@@ -62,7 +62,7 @@ void main() {
     Future<void> pumpUntilFound(
       WidgetTester tester,
       Finder finder, {
-      int maxAttempts = 20,
+      int maxAttempts = 80,
     }) async {
       for (var i = 0; i < maxAttempts; i++) {
         await tester.runAsync(

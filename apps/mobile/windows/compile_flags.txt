@@ -1,0 +1,15 @@
+-xc++
+-std=c++17
+-DUNICODE
+-D_UNICODE
+-DNOMINMAX
+-D_HAS_EXCEPTIONS=0
+-I.
+-Iflutter/ephemeral
+-Iflutter/ephemeral/cpp_client_wrapper/include
+-Iflutter/ephemeral/.plugin_symlinks/firebase_auth/windows/include
+-Iflutter/ephemeral/.plugin_symlinks/firebase_core/windows/include
+-Iflutter/ephemeral/.plugin_symlinks/flutter_secure_storage_windows/windows/include
+-Iflutter/ephemeral/.plugin_symlinks/local_auth_windows/windows/include
+-Iflutter/ephemeral/.plugin_symlinks/printing/windows/include
+-Iflutter/ephemeral/.plugin_symlinks/sodium_libs/windows/include

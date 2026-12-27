@@ -15,6 +15,9 @@ class LocalVaultStorage {
   static const String _tempFileName = 'talachabi-vault.json.tmp';
   static const String _sealPubKeyFileName = 'talachabi-seal-pub.b64';
   static const String _pendingSealedFileName = 'talachabi-pending-sealed.json';
+  static const String _linkedDevicesFileName = 'talachabi-linked-devices.json';
+  static const String _ownLinkedDeviceFileName = 'talachabi-own-device-id.txt';
+  static const String _syncRoomIdFileName = 'talachabi-sync-room-id.txt';
 
   final Directory? _overrideDirectory;
 
@@ -28,16 +31,38 @@ class LocalVaultStorage {
     return File('${dir.path}${Platform.pathSeparator}$vaultFileName');
   }
 
+  Future<File> _getTempVaultFile() async {
+    final dir = await _resolveDir();
+    return File('${dir.path}${Platform.pathSeparator}$_tempFileName');
+  }
+
   Future<bool> exists() async {
     final file = await getVaultFile();
-    return file.exists();
+    if (await file.exists()) return true;
+    final tmp = await _getTempVaultFile();
+    return tmp.exists();
   }
 
   Future<VaultEnvelope?> readEnvelope() async {
     final file = await getVaultFile();
-    if (!await file.exists()) return null;
-    final raw = await file.readAsString();
-    return VaultEnvelope.fromJsonString(raw);
+    if (await file.exists()) {
+      final raw = await file.readAsString();
+      return VaultEnvelope.fromJsonString(raw);
+    }
+    // Crash-recovery: if OS killed the app mid-write right after deleting old file,
+    // recover the verified `.tmp` snapshot automatically.
+    final tmp = await _getTempVaultFile();
+    if (await tmp.exists()) {
+      try {
+        final raw = await tmp.readAsString();
+        final parsed = VaultEnvelope.fromJsonString(raw);
+        await tmp.rename(file.path);
+        return parsed;
+      } catch (_) {
+        return null;
+      }
+    }
+    return null;
   }
 
   Future<void> writeEnvelope(VaultEnvelope envelope) async {
@@ -49,14 +74,31 @@ class LocalVaultStorage {
     final targetFile = File('${dir.path}${Platform.pathSeparator}$vaultFileName');
 
     await tmpFile.writeAsString(envelope.toJsonString(), flush: true);
-    if (await targetFile.exists()) {
-      await targetFile.delete();
+    try {
+      // Atomic replace on POSIX (and NTFS where supported).
+      await tmpFile.rename(targetFile.path);
+    } on FileSystemException {
+      if (await targetFile.exists()) {
+        await targetFile.delete();
+      }
+      await tmpFile.rename(targetFile.path);
     }
-    await tmpFile.rename(targetFile.path);
   }
 
   Future<void> deleteVault() async {
     final file = await getVaultFile();
+    if (await file.exists()) {
+      await file.delete();
+    }
+    final tmp = await _getTempVaultFile();
+    if (await tmp.exists()) {
+      await tmp.delete();
+    }
+  }
+
+  Future<void> deleteSealPublicKey() async {
+    final dir = await _resolveDir();
+    final file = File('${dir.path}${Platform.pathSeparator}$_sealPubKeyFileName');
     if (await file.exists()) {
       await file.delete();
     }
@@ -110,5 +152,57 @@ class LocalVaultStorage {
     if (await file.exists()) {
       await file.delete();
     }
+  }
+
+  Future<String?> readLinkedDevicesJson() async {
+    final dir = await _resolveDir();
+    final file = File('${dir.path}${Platform.pathSeparator}$_linkedDevicesFileName');
+    if (!await file.exists()) return null;
+    return file.readAsString();
+  }
+
+  Future<void> writeLinkedDevicesJson(String rawJson) async {
+    final dir = await _resolveDir();
+    if (!await dir.exists()) await dir.create(recursive: true);
+    final file = File('${dir.path}${Platform.pathSeparator}$_linkedDevicesFileName');
+    await file.writeAsString(rawJson, flush: true);
+  }
+
+  Future<String?> readOwnLinkedDeviceId() async {
+    final dir = await _resolveDir();
+    final file = File('${dir.path}${Platform.pathSeparator}$_ownLinkedDeviceFileName');
+    if (!await file.exists()) return null;
+    final id = (await file.readAsString()).trim();
+    return id.isEmpty ? null : id;
+  }
+
+  Future<void> writeOwnLinkedDeviceId(String? deviceId) async {
+    final dir = await _resolveDir();
+    final file = File('${dir.path}${Platform.pathSeparator}$_ownLinkedDeviceFileName');
+    if (deviceId == null || deviceId.trim().isEmpty) {
+      if (await file.exists()) await file.delete();
+      return;
+    }
+    if (!await dir.exists()) await dir.create(recursive: true);
+    await file.writeAsString(deviceId.trim(), flush: true);
+  }
+
+  Future<String?> readSyncRoomId() async {
+    final dir = await _resolveDir();
+    final file = File('${dir.path}${Platform.pathSeparator}$_syncRoomIdFileName');
+    if (!await file.exists()) return null;
+    final id = (await file.readAsString()).trim();
+    return id.isEmpty ? null : id;
+  }
+
+  Future<void> writeSyncRoomId(String? roomId) async {
+    final dir = await _resolveDir();
+    final file = File('${dir.path}${Platform.pathSeparator}$_syncRoomIdFileName');
+    if (roomId == null || roomId.trim().isEmpty) {
+      if (await file.exists()) await file.delete();
+      return;
+    }
+    if (!await dir.exists()) await dir.create(recursive: true);
+    await file.writeAsString(roomId.trim(), flush: true);
   }
 }

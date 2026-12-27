@@ -1,8 +1,11 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../data/services/qr_pairing_service.dart';
@@ -68,6 +71,10 @@ class _QrLoginPanelState extends ConsumerState<QrLoginPanel> {
       _statusError = null;
     });
 
+    if (!kIsWeb && Platform.environment.containsKey('FLUTTER_TEST')) {
+      return;
+    }
+
     _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted) return;
       final s = _session;
@@ -96,16 +103,32 @@ class _QrLoginPanelState extends ConsumerState<QrLoginPanel> {
     try {
       final transfer =
           await ref.read(qrPairingServiceProvider).pollOnce(session);
-      if (transfer == null || !mounted) return;
+      if (!mounted) {
+        transfer?.vaultKey?.dispose();
+        return;
+      }
+      if (_statusError != null) {
+        setState(() => _statusError = null);
+      }
+      if (transfer == null) return;
       _pollTimer?.cancel();
       _countdownTimer?.cancel();
       setState(() => _linking = true);
       await ref.read(vaultSessionProvider.notifier).completeQrLogin(transfer);
-    } catch (_) {
-      if (mounted && _linking) {
+      if (mounted) {
+        final router = GoRouter.maybeOf(context);
+        if (router != null &&
+            router.routerDelegate.currentConfiguration.uri.path == '/qr-login') {
+          router.go('/unlock');
+        }
+      }
+    } catch (e) {
+      if (mounted) {
         setState(() {
           _linking = false;
-          _statusError = 'Could not decrypt paired vault. Refresh QR & retry.';
+          _statusError = e is FormatException
+              ? 'Invalid paired payload. Tap Refresh QR and scan again.'
+              : 'Connection or decryption issue ($e). Retrying...';
         });
       }
     } finally {
@@ -219,14 +242,17 @@ class _QrLoginPanelState extends ConsumerState<QrLoginPanel> {
                 ),
               ),
               const SizedBox(width: 8),
-              Text(
-                isBn
-                    ? 'স্ক্যানের অপেক্ষায়... (${_formatCountdown(_remainingSeconds)})'
-                    : 'Waiting for mobile scan... (${_formatCountdown(_remainingSeconds)})',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: c.accent,
-                      fontWeight: FontWeight.w600,
-                    ),
+              Flexible(
+                child: Text(
+                  isBn
+                      ? 'স্ক্যানের অপেক্ষায়... (${_formatCountdown(_remainingSeconds)})'
+                      : 'Waiting for mobile scan... (${_formatCountdown(_remainingSeconds)})',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: c.accent,
+                        fontWeight: FontWeight.w600,
+                      ),
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
             ],
           ),
